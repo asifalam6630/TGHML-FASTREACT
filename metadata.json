@@ -1,0 +1,6 @@
+{
+  "name": "TURAG Planning Board",
+  "description": "Garments Production Planning Board & ERP Application with Gantt scheduler, finite capacity auto-resolver, order database, Excel import/export, factory line management, master data, working calendar, and real-time audit trail.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

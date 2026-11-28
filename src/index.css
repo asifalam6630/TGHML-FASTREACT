@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root,
+  html[data-theme="light"] {
+    --color-bg: #f1f5f9;
+    --color-surface: #ffffff;
+    --color-surface-2: #f8fafc;
+    --color-surface-3: #e2e8f0;
+    --color-border: #cbd5e1;
+    --color-text: #0f172a;
+    --color-text-muted: #64748b;
+    --color-accent: #2563eb;
+  }
+
+  html[data-theme="dark"],
+  html[data-theme="system"].dark,
+  .dark {
+    --color-bg: #080d17;
+    --color-surface: #0d1422;
+    --color-surface-2: #101725;
+    --color-surface-3: #141d2e;
+    --color-border: #1e293b;
+    --color-text: #f8fafc;
+    --color-text-muted: #94a3b8;
+    --color-accent: #60a5fa;
+  }
+
+  html[data-theme="navy"] {
+    --color-bg: #050c1a;
+    --color-surface: #0a1529;
+    --color-surface-2: #0f1d38;
+    --color-surface-3: #152748;
+    --color-border: #1e355c;
+    --color-text: #e6f1ff;
+    --color-text-muted: #8fa6cb;
+    --color-accent: #22d3ee;
+  }
+
+  html[data-theme="emerald"] {
+    --color-bg: #021711;
+    --color-surface: #05241b;
+    --color-surface-2: #072f24;
+    --color-surface-3: #0b3c2f;
+    --color-border: #0e4f3d;
+    --color-text: #ecfdf5;
+    --color-text-muted: #86efac;
+    --color-accent: #34d399;
+  }
+
+  html[data-theme="charcoal"] {
+    --color-bg: #0a0a0c;
+    --color-surface: #121215;
+    --color-surface-2: #18181c;
+    --color-surface-3: #222227;
+    --color-border: #2c2c34;
+    --color-text: #fafafa;
+    --color-text-muted: #a1a1aa;
+    --color-accent: #22c55e;
+  }
+
+  html[data-theme="amber"] {
+    --color-bg: #120e0b;
+    --color-surface: #1a1410;
+    --color-surface-2: #221b15;
+    --color-surface-3: #2c231c;
+    --color-border: #423428;
+    --color-text: #fffbeb;
+    --color-text-muted: #d6c5b3;
+    --color-accent: #f59e0b;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+  }
+}
+
+/* Custom scrollbars for high-density Gantt timeline and tables */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+/* Force native date picker icon visibility on dark mode */
+.dark input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.8);
+  cursor: pointer;
+}
