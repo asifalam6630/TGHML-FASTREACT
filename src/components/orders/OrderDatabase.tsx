@@ -56,26 +56,52 @@ export const OrderDatabase: React.FC = () => {
   const [sortField, setSortField] = useState<keyof PlanCard | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
-  // New Order Modal State
+  // New Order Modal State (all fields blank on open)
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
-  const [newPoNumber, setNewPoNumber] = useState<string>(`${Math.floor(7000 + Math.random() * 2500)}`);
-  const [newErpRaw, setNewErpRaw] = useState<string>('7610');
-  const [newBuyer, setNewBuyer] = useState<string>(buyers[0]?.name || 'TARGET');
-  const [newMerchandiser, setNewMerchandiser] = useState<string>('Rashed');
-  const [newStyle, setNewStyle] = useState<string>(styles[0]?.code || '16');
-  const [newCategory, setNewCategory] = useState<string>(categories[0]?.name || 'Basic T-Shirt');
-  const [newColor, setNewColor] = useState<string>('Navy Blue');
-  const [newCombo, setNewCombo] = useState<string>('Main');
-  const [newRoute, setNewRoute] = useState<ProcessRoute>('Solid');
-  const [newOrderQty, setNewOrderQty] = useState<number>(10000);
-  const [newSmv, setNewSmv] = useState<number>(8.5);
-  const [newFob, setNewFob] = useState<number>(2.4);
-  const [newCmPerPc, setNewCmPerPc] = useState<number>(95);
-  const [newStartDate, setNewStartDate] = useState<string>('2026-11-20');
-  const [newEndDate, setNewEndDate] = useState<string>('2026-12-05');
+  const [newPoNumber, setNewPoNumber] = useState<string>('');
+  const [newErpRaw, setNewErpRaw] = useState<string>('');
+  const [newBuyer, setNewBuyer] = useState<string>('');
+  const [newMerchandiser, setNewMerchandiser] = useState<string>('');
+  const [newStyle, setNewStyle] = useState<string>('');
+  const [newCategory, setNewCategory] = useState<string>('');
+  const [newColor, setNewColor] = useState<string>('');
+  const [newCombo, setNewCombo] = useState<string>('');
+  const [newRoute, setNewRoute] = useState<ProcessRoute | ''>('');
+  const [newOrderQty, setNewOrderQty] = useState<string>('');
+  const [newSmv, setNewSmv] = useState<string>('');
+  const [newFob, setNewFob] = useState<string>('');
+  const [newCmPerPc, setNewCmPerPc] = useState<string>('');
+  const [newStartDate, setNewStartDate] = useState<string>('');
+  const [newEndDate, setNewEndDate] = useState<string>('');
   const [newLineId, setNewLineId] = useState<string>('');
-  const [newShipDate, setNewShipDate] = useState<string>('2026-12-10');
+  const [newShipDate, setNewShipDate] = useState<string>('');
   const [erpError, setErpError] = useState<string>('');
+
+  const resetNewOrderForm = () => {
+    setNewPoNumber('');
+    setNewErpRaw('');
+    setNewBuyer('');
+    setNewMerchandiser('');
+    setNewStyle('');
+    setNewCategory('');
+    setNewColor('');
+    setNewCombo('');
+    setNewRoute('');
+    setNewOrderQty('');
+    setNewSmv('');
+    setNewFob('');
+    setNewCmPerPc('');
+    setNewStartDate('');
+    setNewEndDate('');
+    setNewLineId('');
+    setNewShipDate('');
+    setErpError('');
+  };
+
+  const handleOpenCreateOrderModal = () => {
+    resetNewOrderForm();
+    setIsAddModalOpen(true);
+  };
 
   // Details & Auto-suggest Modal State
   const [detailCard, setDetailCard] = useState<PlanCard | null>(null);
@@ -190,27 +216,34 @@ export const OrderDatabase: React.FC = () => {
     }
     setErpError('');
 
+    const parsedQty = Math.max(1, Number(newOrderQty) || 0);
+    const parsedSmv = Math.max(0.5, Number(newSmv) || 0);
+    const parsedFob = Math.max(0, Number(newFob) || 0);
+    const parsedCmPerPc = Math.max(0, Number(newCmPerPc) || 0);
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
     addPlan({
-      poNumber: newPoNumber.trim() || erpTokens[0] || '7999',
+      poNumber: newPoNumber.trim() || erpTokens[0] || '',
       erpNos: erpTokens,
       buyer: newBuyer,
       merchandiser: newMerchandiser.trim(),
-      style: newStyle,
-      item: newCategory,
-      category: newCategory,
-      color: newColor,
-      combo: newCombo,
-      route: newRoute,
-      originalQty: newOrderQty,
-      orderQty: newOrderQty,
+      style: newStyle.trim(),
+      item: newCategory.trim(),
+      category: newCategory.trim(),
+      color: newColor.trim(),
+      combo: newCombo.trim() || 'Main',
+      route: (newRoute || 'Solid') as ProcessRoute,
+      originalQty: parsedQty,
+      orderQty: parsedQty,
       sewnQty: 0,
       shippedQty: 0,
-      smv: newSmv,
-      fob: newFob,
-      cm: Number((newCmPerPc / 120).toFixed(2)),
-      cmPerPc: newCmPerPc,
-      startDate: newStartDate,
-      endDate: newEndDate,
+      smv: parsedSmv,
+      fob: parsedFob,
+      cm: Number((parsedCmPerPc / 120).toFixed(2)),
+      cmPerPc: parsedCmPerPc,
+      startDate: newStartDate || (newLineId ? todayIso : ''),
+      endDate: newEndDate || (newLineId ? newShipDate || todayIso : ''),
       lineId: newLineId,
       presentStatus: newLineId ? 'Cutting' : 'Fabric',
       runStatus: 'Not started',
@@ -220,8 +253,7 @@ export const OrderDatabase: React.FC = () => {
       shipMonth: deriveShipMonth(newShipDate)
     });
 
-    setNewPoNumber(`${Math.floor(7000 + Math.random() * 2500)}`);
-    setNewErpRaw(`${Math.floor(7000 + Math.random() * 2500)}`);
+    resetNewOrderForm();
     setIsAddModalOpen(false);
   };
 
@@ -316,7 +348,7 @@ export const OrderDatabase: React.FC = () => {
 
           {isAdmin && (
             <button
-              onClick={() => setIsAddModalOpen(true)}
+              onClick={handleOpenCreateOrderModal}
               className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-slate-900 text-white dark:bg-white dark:text-slate-950 hover:opacity-90 rounded-lg shadow-xs transition-opacity cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -759,10 +791,12 @@ export const OrderDatabase: React.FC = () => {
                 <div>
                   <label className="block font-semibold mb-1 text-[var(--color-text)]">Buyer</label>
                   <select
+                    required
                     value={newBuyer}
                     onChange={e => setNewBuyer(e.target.value)}
                     className="w-full p-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)]"
                   >
+                    <option value="">Select Buyer</option>
                     {buyers.map(b => (
                       <option key={b.id} value={b.name}>{b.name}</option>
                     ))}
@@ -806,9 +840,10 @@ export const OrderDatabase: React.FC = () => {
                   <select
                     required
                     value={newRoute}
-                    onChange={e => setNewRoute(e.target.value as ProcessRoute)}
+                    onChange={e => setNewRoute(e.target.value as ProcessRoute | '')}
                     className="w-full p-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)] font-bold"
                   >
+                    <option value="">Select Route</option>
                     <option value="Solid">Solid (XXX)</option>
                     <option value="Prt">Prt (Printing)</option>
                     <option value="Emb">Emb (Embroidery)</option>
@@ -825,7 +860,7 @@ export const OrderDatabase: React.FC = () => {
                     min={1}
                     required
                     value={newOrderQty}
-                    onChange={e => setNewOrderQty(Number(e.target.value))}
+                    onChange={e => setNewOrderQty(e.target.value)}
                     className="w-full p-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)] font-mono"
                   />
                 </div>
@@ -837,7 +872,7 @@ export const OrderDatabase: React.FC = () => {
                     min={0.5}
                     required
                     value={newSmv}
-                    onChange={e => setNewSmv(Number(e.target.value))}
+                    onChange={e => setNewSmv(e.target.value)}
                     className="w-full p-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)] font-mono"
                   />
                 </div>
@@ -849,7 +884,7 @@ export const OrderDatabase: React.FC = () => {
                     min={1}
                     required
                     value={newCmPerPc}
-                    onChange={e => setNewCmPerPc(Number(e.target.value))}
+                    onChange={e => setNewCmPerPc(e.target.value)}
                     className="w-full p-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)] font-mono"
                   />
                 </div>
@@ -860,7 +895,7 @@ export const OrderDatabase: React.FC = () => {
                     step="0.01"
                     required
                     value={newFob}
-                    onChange={e => setNewFob(Number(e.target.value))}
+                    onChange={e => setNewFob(e.target.value)}
                     className="w-full p-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)] font-mono"
                   />
                 </div>

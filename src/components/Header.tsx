@@ -1,17 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
-import { ThemeMode, UserRole, ModuleTab } from '../types';
+import { useAuth } from '../context/AuthContext';
+import { ThemeMode, ModuleTab } from '../types';
 import {
   LayoutGrid,
   Database,
   FileSpreadsheet,
-  Factory,
   BookOpen,
   BarChart3,
   History,
-  Workflow,
   Laptop,
-  UserCheck,
   RotateCcw,
   ChevronDown,
   ChevronUp,
@@ -22,7 +20,12 @@ import {
   Square,
   Leaf,
   Zap,
-  ShieldCheck
+  ShieldCheck,
+  Compass,
+  LogOut,
+  Briefcase,
+  Scissors,
+  UserCheck
 } from 'lucide-react';
 
 interface ThemeOption {
@@ -97,19 +100,18 @@ export const Header: React.FC = () => {
   const {
     theme,
     setTheme,
-    previewTheme,
     setPreviewTheme,
-    userRole,
-    setUserRole,
     activeTab,
     setActiveTab,
     plans,
-    plants,
     auditLogs,
     resetToDemoData
   } = useApp();
 
+  const { profile, firebaseUser, activeCategory, signOutUser } = useAuth();
+
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -123,6 +125,7 @@ export const Header: React.FC = () => {
       if (e.key === 'Escape') {
         setThemeMenuOpen(false);
         setPreviewTheme(null);
+        setConfirmReset(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -133,54 +136,89 @@ export const Header: React.FC = () => {
     };
   }, [setPreviewTheme]);
 
-  const activeThemeId = previewTheme ?? theme;
-  const activeThemeObj = THEME_OPTIONS.find(t => t.id === activeThemeId) || THEME_OPTIONS[6];
   const savedThemeObj = THEME_OPTIONS.find(t => t.id === theme) || THEME_OPTIONS[6];
+  const isAdmin = activeCategory === 'Admin';
+  const displayName = profile?.displayName || firebaseUser?.displayName || 'Turag User';
+  const userInitial = displayName.trim().charAt(0).toUpperCase() || 'T';
 
-  const roles: UserRole[] = [
-    'Lead Planner',
-    'Merchandiser',
-    'Factory Manager',
-    'IE Engineer'
-  ];
-
-  const tabs: { id: ModuleTab; label: string; icon: React.ReactNode; count?: number }[] = [
+  const allTabs: { id: ModuleTab; label: string; icon: React.ReactNode; count?: number; adminOnly?: boolean }[] = [
     { id: 'planning', label: 'Planning Board', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
     { id: 'reports', label: 'Planning Grid', icon: <BarChart3 className="w-3.5 h-3.5" /> },
+    { id: 'engine', label: 'Line Allocation', icon: <Compass className="w-3.5 h-3.5" /> },
+    { id: 'ie_cad', label: 'IE & CAD', icon: <Scissors className="w-3.5 h-3.5" /> },
     { id: 'orders', label: 'Order Database', icon: <Database className="w-3.5 h-3.5" />, count: plans.length },
     { id: 'import', label: 'Excel Upload', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
-    { id: 'allocation', label: 'Line Allocation', icon: <Workflow className="w-3.5 h-3.5" /> },
-    { id: 'factory', label: 'Factory & Facilities', icon: <Factory className="w-3.5 h-3.5" />, count: plants.length },
     { id: 'master', label: 'Master Data', icon: <BookOpen className="w-3.5 h-3.5" /> },
     { id: 'audit', label: 'Audit Log', icon: <History className="w-3.5 h-3.5" />, count: auditLogs.length },
-    { id: 'user_control', label: 'User Control', icon: <ShieldCheck className="w-3.5 h-3.5" /> }
+    { id: 'user_control', label: 'UCP · User Control', icon: <ShieldCheck className="w-3.5 h-3.5" />, adminOnly: true }
   ];
 
+  const tabs = allTabs.filter(tab => !tab.adminOnly || isAdmin);
+
   return (
-    <header className="w-full bg-[var(--color-surface)] text-[var(--color-text)] border-b border-[var(--color-border)] shrink-0 sticky top-0 z-40 transition-colors">
-      {/* Row 1: Brand Title + Theme & Role Switchers */}
-      <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-4">
+    <header className="print:hidden w-full bg-[var(--color-surface)] text-[var(--color-text)] border-b border-[var(--color-border)] shrink-0 sticky top-0 z-40 transition-colors">
+      {/* Row 1: Brand Title + Account, Theme & Sign Out */}
+      <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-3">
         {/* Brand Zone */}
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center shrink-0">
             <img
               src="/assets/aistudio/image_bfec73ab.png"
               alt="TURAG"
-              className="h-6 w-auto object-contain select-none"
+              className="h-6 w-auto object-contain select-none border-[#d52434]"
             />
           </span>
           <span className="h-4 w-px bg-[var(--color-border)]" aria-hidden="true" />
-          <span className="text-base font-medium tracking-tight text-[var(--color-text)] whitespace-nowrap shrink-0">
+          <span className="text-[19px] font-medium tracking-tight text-[var(--color-text)] whitespace-nowrap shrink-0">
             Turag Planning Board
           </span>
         </div>
 
-        {/* Right Controls: Theme Palette */}
+        {/* Right Controls: Signed-in User, Theme Palette, Admin Reset, Sign Out */}
         <div className="flex items-center gap-2.5 text-xs shrink-0">
+          {/* Authenticated User Summary */}
+          <div className="hidden md:flex items-center gap-2 pr-2 border-r border-[var(--color-border)]">
+            {profile?.photoURL ? (
+              <img
+                src={profile.photoURL}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                className="w-6 h-6 rounded-full object-cover border border-[var(--color-border)] shrink-0"
+              />
+            ) : (
+              <span className="w-6 h-6 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-[11px] font-bold flex items-center justify-center shrink-0">
+                {userInitial}
+              </span>
+            )}
+            <div className="flex items-center gap-1.5 leading-none">
+              <span className="font-semibold text-[var(--color-text)] max-w-[140px] truncate">
+                {displayName}
+              </span>
+              <span className="text-[var(--color-text-muted)]">·</span>
+              <span
+                className={`inline-flex items-center gap-1 font-semibold whitespace-nowrap ${
+                  isAdmin
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : activeCategory === 'User'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-teal-600 dark:text-teal-400'
+                }`}
+              >
+                {isAdmin ? (
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                ) : activeCategory === 'User' ? (
+                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{activeCategory || 'Management'}</span>
+              </span>
+            </div>
+          </div>
 
-          {/* Theme Palette Dropdown (Matches image_6087daee.png) */}
+          {/* Theme Palette Dropdown */}
           <div className="relative flex items-center gap-2" ref={themeMenuRef}>
-            <span className="text-[var(--color-text-muted)] hidden sm:inline">Theme:</span>
+            <span className="text-[var(--color-text-muted)] hidden lg:inline">Theme:</span>
             <button
               type="button"
               onClick={() => {
@@ -189,10 +227,10 @@ export const Header: React.FC = () => {
               }}
               aria-expanded={themeMenuOpen}
               aria-label="Select Theme Palette"
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--color-surface-3)] hover:brightness-110 border border-[var(--color-border)] text-[var(--color-text)] font-medium transition-all cursor-pointer"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--color-surface-3)] hover:brightness-110 border border-[var(--color-border)] text-[var(--color-text)] font-medium transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <span className="shrink-0 flex items-center">{savedThemeObj.icon}</span>
-              <span className="whitespace-nowrap">{savedThemeObj.label}</span>
+              <span className="whitespace-nowrap hidden sm:inline">{savedThemeObj.label}</span>
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: savedThemeObj.accentSwatch }}
@@ -277,17 +315,52 @@ export const Header: React.FC = () => {
             )}
           </div>
 
-          {/* Subtle Reset Action */}
+          {/* Admin-Only Demo Reset Control (Inline confirmation without window.confirm) */}
+          {isAdmin &&
+            (!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                title="Reset Demo Data"
+                aria-label="Reset Demo Data"
+                className="p-1.5 rounded-lg bg-[var(--color-surface-3)] border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/35 text-[11px] shrink-0">
+                <span className="font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                  Reset data?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetToDemoData();
+                    setConfirmReset(false);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-amber-600 text-white font-semibold hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+                >
+                  Yes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="px-1.5 py-0.5 rounded bg-[var(--color-surface-2)] text-[var(--color-text)] font-medium cursor-pointer whitespace-nowrap"
+                >
+                  No
+                </button>
+              </div>
+            ))}
+
+          {/* Sign Out Button */}
           <button
-            onClick={() => {
-              if (confirm('Reset all TURAG planning data to factory demo defaults?')) {
-                resetToDemoData();
-              }
-            }}
-            title="Reset Demo Data"
-            className="p-1.5 rounded-lg bg-[var(--color-surface-3)] border border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+            type="button"
+            onClick={() => void signOutUser()}
+            title="Sign out"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--color-surface-3)] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500/30 border border-[var(--color-border)] text-[var(--color-text)] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            <span>Sign Out</span>
           </button>
         </div>
       </div>

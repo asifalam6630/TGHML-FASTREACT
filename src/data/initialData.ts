@@ -209,7 +209,22 @@ export const INITIAL_PLANS: PlanCard[] = [
     etd: '2026-11-24',
     updatedEtd: '2026-11-24',
     shipDate: '2026-11-24',
-    shipMonth: "Nov'26"
+    shipMonth: "Nov'26",
+    styleId: 'sty-1',
+    operationBulletinId: 'ob-trg-16',
+    productionStage: 'Sewing In Progress',
+    actuals: {
+      'CUT_SOLID:2026-11-08': 3200,
+      'CUT_SOLID:2026-11-09': 2800,
+      'SEW:2026-11-11': 500,
+      'SEW:2026-11-12': 800
+    },
+    productionHistory: [
+      { id: 'pt-101-1', transactionKey: 'po-101:CUT:2026-11-08', orderId: 'po-101', poNumber: '7269', styleCode: '16', stage: 'CUT', date: '2026-11-08', qty: 3200, lineId: 'line-01', recordedBy: 'Cutting Supervisor', recordedAt: '2026-11-08T17:30:00.000Z', note: 'Batch 1 laying & cutting' },
+      { id: 'pt-101-2', transactionKey: 'po-101:CUT:2026-11-09', orderId: 'po-101', poNumber: '7269', styleCode: '16', stage: 'CUT', date: '2026-11-09', qty: 2800, lineId: 'line-01', recordedBy: 'Cutting Supervisor', recordedAt: '2026-11-09T17:15:00.000Z', note: 'Cutting 100% completed' },
+      { id: 'pt-101-3', transactionKey: 'po-101:SEW:2026-11-11', orderId: 'po-101', poNumber: '7269', styleCode: '16', stage: 'SEW', date: '2026-11-11', qty: 500, lineId: 'line-01', recordedBy: 'Rafiqul Islam', recordedAt: '2026-11-11T18:10:00.000Z', note: 'Line 1 Day 1 ramp output' },
+      { id: 'pt-101-4', transactionKey: 'po-101:SEW:2026-11-12', orderId: 'po-101', poNumber: '7269', styleCode: '16', stage: 'SEW', date: '2026-11-12', qty: 800, lineId: 'line-01', recordedBy: 'Rafiqul Islam', recordedAt: '2026-11-12T18:20:00.000Z', note: 'Line 1 Day 2 output' }
+    ]
   },
   {
     id: 'po-102',
@@ -287,7 +302,16 @@ export const INITIAL_PLANS: PlanCard[] = [
     etd: '2026-12-10',
     updatedEtd: '2026-12-10',
     shipDate: '2026-12-10',
-    shipMonth: "Dec'26"
+    shipMonth: "Dec'26",
+    styleId: 'sty-1',
+    operationBulletinId: 'ob-trg-16',
+    productionStage: 'Cutting In Progress',
+    actuals: {
+      'CUT_PE:2026-11-11': 3600
+    },
+    productionHistory: [
+      { id: 'pt-103-1', transactionKey: 'po-103:CUT:2026-11-11', orderId: 'po-103', poNumber: '7412', styleCode: '16', stage: 'CUT', date: '2026-11-11', qty: 3600, lineId: 'line-01', recordedBy: 'Cutting Supervisor', recordedAt: '2026-11-11T17:00:00.000Z', note: 'Initial cutting batch started' }
+    ]
   },
 
   // Line 2 (Unit # 01) — Real Test C style
@@ -328,7 +352,20 @@ export const INITIAL_PLANS: PlanCard[] = [
     etd: '2026-11-26',
     updatedEtd: '2026-11-26',
     shipDate: '2026-11-26',
-    shipMonth: "Nov'26"
+    shipMonth: "Nov'26",
+    productionStage: 'Sewing In Progress',
+    actuals: {
+      'CUT_SOLID:2026-11-06': 4200,
+      'CUT_SOLID:2026-11-07': 3400,
+      'SEW:2026-11-09': 650,
+      'SEW:2026-11-10': 850
+    },
+    productionHistory: [
+      { id: 'pt-201-1', transactionKey: 'po-201:CUT:2026-11-06', orderId: 'po-201', poNumber: '7368', styleCode: 'BRA-7368', stage: 'CUT', date: '2026-11-06', qty: 4200, lineId: 'line-02', recordedBy: 'Cutting Supervisor', recordedAt: '2026-11-06T17:20:00.000Z' },
+      { id: 'pt-201-2', transactionKey: 'po-201:CUT:2026-11-07', orderId: 'po-201', poNumber: '7368', styleCode: 'BRA-7368', stage: 'CUT', date: '2026-11-07', qty: 3400, lineId: 'line-02', recordedBy: 'Cutting Supervisor', recordedAt: '2026-11-07T17:45:00.000Z' },
+      { id: 'pt-201-3', transactionKey: 'po-201:SEW:2026-11-09', orderId: 'po-201', poNumber: '7368', styleCode: 'BRA-7368', stage: 'SEW', date: '2026-11-09', qty: 650, lineId: 'line-02', recordedBy: 'Moklesur Rahman', recordedAt: '2026-11-09T18:10:00.000Z' },
+      { id: 'pt-201-4', transactionKey: 'po-201:SEW:2026-11-10', orderId: 'po-201', poNumber: '7368', styleCode: 'BRA-7368', stage: 'SEW', date: '2026-11-10', qty: 850, lineId: 'line-02', recordedBy: 'Moklesur Rahman', recordedAt: '2026-11-10T18:15:00.000Z' }
+    ]
   },
   {
     id: 'po-202',
@@ -408,7 +445,21 @@ export const INITIAL_PLANS: PlanCard[] = [
     etd: '2026-11-28',
     updatedEtd: '2026-11-28',
     shipDate: '2026-11-28',
-    shipMonth: "Nov'26"
+    shipMonth: "Nov'26",
+    styleId: 'sty-3',
+    productionStage: 'Sewing In Progress',
+    actuals: {
+      'CUT_PE:2026-11-05': 5000,
+      'CUT_PE:2026-11-06': 4500,
+      'SEW:2026-11-10': 850,
+      'SEW:2026-11-11': 950
+    },
+    productionHistory: [
+      { id: 'pt-301-1', transactionKey: 'po-301:CUT:2026-11-05', orderId: 'po-301', poNumber: '7301', styleCode: '5002', stage: 'CUT', date: '2026-11-05', qty: 5000, lineId: 'line-03', recordedBy: 'Cutting Supervisor', recordedAt: '2026-11-05T17:10:00.000Z' },
+      { id: 'pt-301-2', transactionKey: 'po-301:CUT:2026-11-06', orderId: 'po-301', poNumber: '7301', styleCode: '5002', stage: 'CUT', date: '2026-11-06', qty: 4500, lineId: 'line-03', recordedBy: 'Cutting Supervisor', recordedAt: '2026-11-06T17:30:00.000Z' },
+      { id: 'pt-301-3', transactionKey: 'po-301:SEW:2026-11-10', orderId: 'po-301', poNumber: '7301', styleCode: '5002', stage: 'SEW', date: '2026-11-10', qty: 850, lineId: 'line-03', recordedBy: 'Anowar Hossain', recordedAt: '2026-11-10T18:10:00.000Z' },
+      { id: 'pt-301-4', transactionKey: 'po-301:SEW:2026-11-11', orderId: 'po-301', poNumber: '7301', styleCode: '5002', stage: 'SEW', date: '2026-11-11', qty: 950, lineId: 'line-03', recordedBy: 'Anowar Hossain', recordedAt: '2026-11-11T18:20:00.000Z' }
+    ]
   },
   {
     id: 'po-302',
@@ -488,7 +539,15 @@ export const INITIAL_PLANS: PlanCard[] = [
     etd: '2026-11-22',
     updatedEtd: '2026-11-22',
     shipDate: '2026-11-22',
-    shipMonth: "Nov'26"
+    shipMonth: "Nov'26",
+    styleId: 'sty-4',
+    productionStage: 'Cutting In Progress',
+    actuals: {
+      'CUT_SOLID:2026-11-10': 2400
+    },
+    productionHistory: [
+      { id: 'pt-601-1', transactionKey: 'po-601:CUT:2026-11-10', orderId: 'po-601', poNumber: '7793', styleCode: '4002', stage: 'CUT', date: '2026-11-10', qty: 2400, lineId: 'line-06', recordedBy: 'Cutting Supervisor', recordedAt: '2026-11-10T17:05:00.000Z', note: 'Chino twill cutting started' }
+    ]
   },
 
   // Line 10 (Unit # 2B)
@@ -610,6 +669,64 @@ export const INITIAL_PLANS: PlanCard[] = [
     updatedEtd: '2026-12-12',
     shipDate: '2026-12-12',
     shipMonth: "Dec'26"
+  },
+  // Historical Production Completed order (preserved in Completed Orders / Production History, excluded from Active Board by default)
+  {
+    id: 'po-hist-1',
+    poNumber: '7104',
+    erpNos: ['7104'],
+    buyer: 'TARGET',
+    merchandiser: 'Rashed',
+    style: '16',
+    styleId: 'sty-1',
+    operationBulletinId: 'ob-trg-16',
+    item: 'Basic T-Shirt',
+    category: 'Basic T-Shirt',
+    color: 'Optical White',
+    combo: 'Solid',
+    route: 'Solid',
+    originalQty: 5000,
+    orderQty: 5000,
+    sewnQty: 5000,
+    shippedQty: 5000,
+    smv: 8.5,
+    fob: 2.15,
+    cm: 0.72,
+    cmPerPc: 85,
+    startDate: '2026-11-01',
+    endDate: '2026-11-05',
+    lineId: 'line-04',
+    priority: 1,
+    operators: 38,
+    helpers: 8,
+    hoursPerDay: 11,
+    planEff: 60,
+    efficiencyPercent: 60,
+    dayTarget: calcDayTarget(38, 8, 11, 60, 8.5),
+    plannedPcsPerDay: calcDayTarget(38, 8, 11, 60, 8.5),
+    rampProfileId: 'ramp-standard-500',
+    presentStatus: 'Packed',
+    runStatus: 'Finished',
+    productionStage: 'Production Completed',
+    productionCompletedAt: '2026-11-08T17:40:00.000Z',
+    etd: '2026-11-12',
+    updatedEtd: '2026-11-12',
+    shipDate: '2026-11-12',
+    shipMonth: "Nov'26",
+    actuals: {
+      'CUT_SOLID:2026-10-29': 5000,
+      'SEW:2026-11-02': 2400,
+      'SEW:2026-11-04': 2600,
+      'FIN:2026-11-07': 2500,
+      'FIN:2026-11-08': 2500
+    },
+    productionHistory: [
+      { id: 'pt-hist-1', transactionKey: 'po-hist-1:CUT:2026-10-29', orderId: 'po-hist-1', poNumber: '7104', styleCode: '16', stage: 'CUT', date: '2026-10-29', qty: 5000, lineId: 'line-04', recordedBy: 'Cutting Supervisor', recordedAt: '2026-10-29T17:15:00.000Z', note: 'Full cutting completed' },
+      { id: 'pt-hist-2', transactionKey: 'po-hist-1:SEW:2026-11-02', orderId: 'po-hist-1', poNumber: '7104', styleCode: '16', stage: 'SEW', date: '2026-11-02', qty: 2400, lineId: 'line-04', recordedBy: 'Nasreen Akter', recordedAt: '2026-11-02T18:00:00.000Z' },
+      { id: 'pt-hist-3', transactionKey: 'po-hist-1:SEW:2026-11-04', orderId: 'po-hist-1', poNumber: '7104', styleCode: '16', stage: 'SEW', date: '2026-11-04', qty: 2600, lineId: 'line-04', recordedBy: 'Nasreen Akter', recordedAt: '2026-11-04T18:10:00.000Z', note: 'Sewing 100% completed' },
+      { id: 'pt-hist-4', transactionKey: 'po-hist-1:FIN:2026-11-07', orderId: 'po-hist-1', poNumber: '7104', styleCode: '16', stage: 'FIN', date: '2026-11-07', qty: 2500, lineId: 'line-04', recordedBy: 'Finishing Lead', recordedAt: '2026-11-07T17:20:00.000Z' },
+      { id: 'pt-hist-5', transactionKey: 'po-hist-1:FIN:2026-11-08', orderId: 'po-hist-1', poNumber: '7104', styleCode: '16', stage: 'FIN', date: '2026-11-08', qty: 2500, lineId: 'line-04', recordedBy: 'Finishing Lead', recordedAt: '2026-11-08T17:40:00.000Z', note: 'Finishing & packing 100% completed' }
+    ]
   }
 ];
 

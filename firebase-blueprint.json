@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated application user with assigned Admin, Management, or User panel category and profile information.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full display name of the signed-in user."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Verified email address of the user."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL from identity provider."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Admin", "Management", "User"],
+          "description": "Authorized user panel category controlling workspace permissions."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Operational department (e.g. IE & Planning, Factory Management, Production Floor)."
+        },
+        "employeeId": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional factory employee identifier."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional contact phone number."
+        },
+        "designation": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional job title or designation."
+        },
+        "unitScope": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional factory or unit assignment scope."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Disabled"],
+          "description": "Optional account status managed by Admin in UCP."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user profile was last updated."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of most recent sign-in."
+        }
+      },
+      "required": ["uid", "displayName", "email", "category", "department", "createdAt", "updatedAt", "lastLoginAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authoritative registry of Admin user UIDs for zero-trust RBAC checks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Admin email address."
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID or system bootstrap marker that granted Admin access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Admin role was granted."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "LoginSession": {
+      "title": "LoginSession",
+      "description": "Real-time login and logout session record for Admin, Management, and User panels.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique session identifier matching the document ID."
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the session owner."
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name captured at sign-in."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Verified email address of the signed-in user."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Admin", "Management", "User"],
+          "description": "Session access category active during this session."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Department label for reporting."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["online", "logged_out"],
+          "description": "Current session lifecycle state."
+        },
+        "device": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Client browser/device summary."
+        },
+        "loginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session started."
+        },
+        "logoutAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when session ended."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Elapsed session duration in seconds."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["sessionId", "userId", "userName", "email", "category", "department", "status", "device", "loginAt", "durationSec", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles storing verified identity, UCP profile info, and Admin/Management/User panel assignment."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted Admin role membership registry used for Firestore RBAC enforcement."
+    },
+    "/loginSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LoginSession" },
+      "description": "Login and logout audit sessions for Admin, Management, and User panels."
+    }
+  }
+}

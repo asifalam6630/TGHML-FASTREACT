@@ -17,7 +17,11 @@ const CAPABILITY_OPTIONS = [
   'Sweatshirt'
 ];
 
-export const FactoryFacilitiesWorkspace: React.FC = () => {
+interface FactoryFacilitiesWorkspaceProps {
+  embedded?: boolean;
+}
+
+export const FactoryFacilitiesWorkspace: React.FC<FactoryFacilitiesWorkspaceProps> = ({ embedded = false }) => {
   const {
     factories,
     units,
@@ -266,16 +270,19 @@ export const FactoryFacilitiesWorkspace: React.FC = () => {
   };
 
   return (
-    <div className="w-full min-h-[calc(100vh-92px)] bg-[var(--color-bg)] text-[var(--color-text)] px-4 sm:px-5 py-4 flex flex-col gap-4">
+    <div
+      className={
+        embedded
+          ? 'w-full bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col gap-4'
+          : 'w-full min-h-[calc(100vh-92px)] bg-[var(--color-bg)] text-[var(--color-text)] px-4 sm:px-5 py-4 flex flex-col gap-4'
+      }
+    >
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[var(--color-border)]">
         <div>
           <h2 className="text-[17px] font-bold text-[var(--color-text)] tracking-tight leading-snug">
             Factory &amp; Facility Management
           </h2>
-          <p className="text-[12px] text-[var(--color-text-muted)] mt-0.5">
-            Configure factories, units, single &amp; merged sewing lines, operators/helpers manpower, and product capabilities
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

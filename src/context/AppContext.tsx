@@ -26,8 +26,29 @@ import {
   ImportLog,
   AuditLog,
   ConflictRecord,
-  AutoResolveProposal
+  AutoResolveProposal,
+  FactoryCalendar,
+  PlanGenerationResult,
+  PlanRevision,
+  ProductionPlan,
+  ProductionCompletionCriteria,
+  ProductionStageKey,
+  ProductionTransaction,
+  TNALeadTimeConfig,
+  TNAMilestone
 } from '../types';
+import { OperationBulletin } from '../types/ieCad';
+import {
+  ieCadRepository,
+  setPendingIEStyleId,
+  setPendingIEStyleRequest,
+  subscribeIECadState
+} from '../services/ieCadRepository';
+import {
+  DEFAULT_COMPLETION_CRITERIA,
+  computeOrderProductionSnapshot,
+  getStageProcessKeyForRoute
+} from '../utils/productionTracking';
 
 import {
   INITIAL_FACTORIES,
@@ -47,6 +68,7 @@ import {
 } from '../data/initialData';
 
 import { detectCapacityConflicts, autoResolveCapacityConflicts } from '../utils/capacityHelper';
+import { useAuth } from './AuthContext';
 import {
   CalendarContext,
   DEFAULT_PROCESS_OFFSETS,
@@ -59,6 +81,13 @@ import {
   resequenceLine,
   shiftWorkingDays
 } from '../utils/planningEngine';
+import {
+  DEFAULT_TNA_LEAD_TIMES,
+  buildFactoryCalendar,
+  planCardToProductionPlan,
+  runProductionPlanEngine,
+  workingDayDiff
+} from '../utils/productionPlanningEngine';
 
 export interface PlanToastState {
   id: string;
@@ -108,10 +137,44 @@ interface AppContextType {
   importLogs: ImportLog[];
   auditLogs: AuditLog[];
 
+  // Live Operation Bulletins & Real-Time Production Lifecycle Configuration
+  operationBulletins: OperationBulletin[];
+  productionCompletionCriteria: ProductionCompletionCriteria;
+  updateProductionCompletionCriteria: (updates: Partial<ProductionCompletionCriteria>) => void;
+  openOperationBulletinForStyle: (
+    styleCode: string,
+    meta?: {
+      bulletinId?: string | null;
+      styleId?: string | null;
+      buyer?: string;
+      orderQty?: number;
+      productType?: string;
+    }
+  ) => void;
+
   // Derived FRP engine state
   calendarContext: CalendarContext;
+  factoryCalendar: FactoryCalendar[];
+  tnaLeadTimes: TNALeadTimeConfig;
+  updateTNALeadTimes: (updates: Partial<TNALeadTimeConfig>) => void;
   dailyPlansByCard: Record<string, Record<ProcessKey, DailyPlan[]>>;
   exceptions: PlanException[];
+
+  // Forward & Backward Production Planning Engine actions (Section 11)
+  recalculateProductionPlan: (
+    orderId: string,
+    changes: Partial<ProductionPlan>,
+    summaryNote?: string
+  ) => PlanGenerationResult | null;
+  updateTNAMilestoneActual: (
+    orderId: string,
+    activity: string,
+    updates: {
+      actualStartDate?: string | null;
+      actualEndDate?: string | null;
+      status?: TNAMilestone['status'];
+    }
+  ) => void;
 
   // Auto-plan & Undo toast
   lastPlanToast: PlanToastState | null;
@@ -178,7 +241,20 @@ interface AppContextType {
   ) => void;
   resetAllocationToAuto: (cardId: string) => void;
   resetLineToAuto: (lineId: string) => void;
-  recordProcessActual: (cardId: string, process: ProcessKey, date: string, actualQty: number) => void;
+  recordProcessActual: (
+    cardId: string,
+    process: ProcessKey,
+    date: string,
+    actualQty: number,
+    note?: string
+  ) => void;
+  recordStageProduction: (
+    cardId: string,
+    stage: ProductionStageKey,
+    date: string,
+    actualQty: number,
+    note?: string
+  ) => void;
   importTuragCsvRows: (rows: ParsedTuragCsvRow[], fileName: string, replaceExisting?: boolean) => void;
 
   // Master, Factory, Unit, Line, Calendar, Offset & Ramp actions
@@ -192,6 +268,12 @@ interface AppContextType {
   addBuyer: (buyer: Omit<Buyer, 'id'>) => void;
   updateBuyer: (id: string, updates: Partial<Buyer>) => void;
   addStyle: (style: Omit<Style, 'id'>) => void;
+  updateStyle: (id: string, updates: Partial<Style>) => void;
+  upsertStyleByCode: (
+    code: string,
+    updates: Partial<Omit<Style, 'id' | 'code'>>,
+    options?: { silent?: boolean }
+  ) => void;
   addMachine: (machine: Omit<Machine, 'id'>) => void;
   updateMachine: (id: string, updates: Partial<Machine>) => void;
   updateCalendarDay: (dateStr: string, updates: Partial<CalendarDay>) => void;
@@ -272,13 +354,57 @@ function runResequenceAcrossPlans(
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { activeCategory, isAuthorizedAdmin, profile, firebaseUser } = useAuth();
   const [theme, setThemeState] = useState<ThemeMode>(() => getInitialState('theme', 'system'));
   const [previewTheme, setPreviewTheme] = useState<ThemeMode | null>(null);
   const [userRole, setUserRoleState] = useState<UserRole>(() => getInitialState('role', 'Lead Planner'));
-  const [accessRole, setAccessRoleState] = useState<AccessRole>(() => getInitialState('access_role', 'Admin'));
-  const [userName] = useState<string>('Asif Alam (Planner)');
-  const [activeTab, setActiveTab] = useState<ModuleTab>('planning');
+  const [accessRole, setAccessRoleState] = useState<AccessRole>('Management');
+  const [activeTab, setActiveTab] = useState<ModuleTab>(() => {
+    const validTabs: ModuleTab[] = [
+      'planning',
+      'engine',
+      'ie_cad',
+      'orders',
+      'import',
+      'allocation',
+      'factory',
+      'master',
+      'reports',
+      'audit',
+      'user_control'
+    ];
+    const saved = getInitialState<string>('active_tab', 'planning');
+    return validTabs.includes(saved as ModuleTab) ? (saved as ModuleTab) : 'planning';
+  });
   const [selectedOrderForAllocation, setSelectedOrderForAllocation] = useState<string | null>(null);
+
+  const userName = useMemo(() => {
+    const baseName = profile?.displayName || firebaseUser?.displayName || 'Turag User';
+    const categoryLabel = activeCategory || 'Management';
+    return `${baseName} (${categoryLabel})`;
+  }, [profile?.displayName, firebaseUser?.displayName, activeCategory]);
+
+  useEffect(() => {
+    if (activeCategory) {
+      setAccessRoleState(activeCategory);
+    } else {
+      setAccessRoleState('Management');
+    }
+  }, [activeCategory]);
+
+  useEffect(() => {
+    if (activeTab === 'user_control' && activeCategory && activeCategory !== 'Admin') {
+      setActiveTab('planning');
+    }
+  }, [activeTab, activeCategory]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'active_tab', JSON.stringify(activeTab));
+    } catch {
+      // ignore
+    }
+  }, [activeTab]);
 
   const [factories, setFactories] = useState<Factory[]>(() => getInitialState('factories', INITIAL_FACTORIES));
   const [units, setUnits] = useState<Unit[]>(() => getInitialState('units', INITIAL_UNITS));
@@ -292,15 +418,97 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     getInitialState('calendar', generateCalendarDays('2026-08-01', 1095))
   );
   const [holidays, setHolidays] = useState<HolidayEntry[]>(() => getInitialState('holidays', INITIAL_HOLIDAYS));
-  const [rampProfiles, setRampProfiles] = useState<RampProfile[]>(() =>
-    getInitialState('ramp_profiles', DEFAULT_RAMP_PROFILES)
-  );
+  const [rampProfiles, setRampProfiles] = useState<RampProfile[]>(() => {
+    const stored = getInitialState<RampProfile[]>('ramp_profiles', DEFAULT_RAMP_PROFILES);
+    const hasLegacyDefault = stored.some(
+      r => r.id === 'ramp-standard-500' && r.mode === 'pcs' && r.values[0] === 500
+    );
+    return hasLegacyDefault ? DEFAULT_RAMP_PROFILES : stored;
+  });
   const [processOffsets, setProcessOffsets] = useState<ProcessOffsetSetting[]>(() =>
     getInitialState('process_offsets', DEFAULT_PROCESS_OFFSETS)
   );
   const [prtEmbMode, setPrtEmbModeState] = useState<PrtEmbMode>(() => getInitialState('prt_emb_mode', 'parallel'));
+  const [tnaLeadTimes, setTnaLeadTimes] = useState<TNALeadTimeConfig>(() =>
+    getInitialState('tna_lead_times', DEFAULT_TNA_LEAD_TIMES)
+  );
   const [importLogs, setImportLogs] = useState<ImportLog[]>(() => getInitialState('import_logs', INITIAL_IMPORT_LOGS));
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => getInitialState('audit_logs', INITIAL_AUDIT_LOGS));
+
+  // Real-time Operation Bulletins synced from IE & CAD Repository
+  const [operationBulletins, setOperationBulletins] = useState<OperationBulletin[]>([]);
+  const [productionCompletionCriteria, setProductionCompletionCriteria] =
+    useState<ProductionCompletionCriteria>(() =>
+      getInitialState('prod_completion_criteria', DEFAULT_COMPLETION_CRITERIA)
+    );
+
+  useEffect(() => {
+    let mounted = true;
+    void ieCadRepository.loadState().then(loaded => {
+      if (mounted) {
+        setOperationBulletins(loaded.bulletins || []);
+      }
+    });
+    const unsub = subscribeIECadState(state => {
+      if (mounted) {
+        setOperationBulletins(state.bulletins || []);
+      }
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(
+      LOCAL_STORAGE_KEY_PREFIX + 'prod_completion_criteria',
+      JSON.stringify(productionCompletionCriteria)
+    );
+  }, [productionCompletionCriteria]);
+
+  const updateProductionCompletionCriteria = useCallback(
+    (updates: Partial<ProductionCompletionCriteria>) => {
+      setProductionCompletionCriteria(prev => ({ ...prev, ...updates }));
+    },
+    []
+  );
+
+  const openOperationBulletinForStyle = useCallback(
+    (
+      styleCode: string,
+      meta?: {
+        bulletinId?: string | null;
+        styleId?: string | null;
+        buyer?: string;
+        orderQty?: number;
+        productType?: string;
+      }
+    ) => {
+      const normCode = (styleCode || '').trim().toUpperCase();
+      const existing =
+        (meta?.bulletinId
+          ? operationBulletins.find(b => b.id === meta.bulletinId)
+          : undefined) ||
+        operationBulletins.find(b => b.styleNo.trim().toUpperCase() === normCode) ||
+        null;
+
+      if (existing) {
+        setPendingIEStyleRequest(null);
+        setPendingIEStyleId(existing.styleId);
+      } else {
+        setPendingIEStyleId(null);
+        setPendingIEStyleRequest({
+          styleCode: styleCode.trim(),
+          buyer: meta?.buyer,
+          orderQty: meta?.orderQty,
+          productType: meta?.productType
+        });
+      }
+      setActiveTab('ie_cad');
+    },
+    [operationBulletins]
+  );
 
   const [lastAutoResolveProposal, setLastAutoResolveProposal] = useState<AutoResolveProposal | null>(null);
   const [lastPlanToast, setLastPlanToast] = useState<PlanToastState | null>(null);
@@ -437,6 +645,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'audit_logs', JSON.stringify(auditLogs));
   }, [auditLogs]);
 
+  useEffect(() => {
+    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'tna_lead_times', JSON.stringify(tnaLeadTimes));
+  }, [tnaLeadTimes]);
+
   const calendarContext: CalendarContext = useMemo(
     () => ({
       weeklyOffDay: 5,
@@ -444,6 +656,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       calendarData
     }),
     [holidays, calendarData]
+  );
+
+  const factoryCalendar: FactoryCalendar[] = useMemo(
+    () => buildFactoryCalendar(calendarData, holidays, '2026-08-01', '2027-06-30', 8, 5),
+    [calendarData, holidays]
   );
 
   // Derived daily plans for every card (8 FRP processes)
@@ -495,6 +712,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return map;
   }, [plans, lines, rampProfiles, calendarContext, processOffsets, prtEmbMode]);
 
+  // Keep persisted plans' PSD/PED synchronized with flat full-target daily schedules
+  useEffect(() => {
+    setPlans(prev => {
+      let changed = false;
+      const next = prev.map(card => {
+        if (!card.lineId) return card;
+        const sewDays = dailyPlansByCard[card.id]?.SEW;
+        if (!sewDays || sewDays.length === 0) return card;
+        const nextPsd = sewDays[0].date;
+        const nextPed = sewDays[sewDays.length - 1].date;
+        if (card.startDate !== nextPsd || card.endDate !== nextPed) {
+          changed = true;
+          return { ...card, startDate: nextPsd, endDate: nextPed };
+        }
+        return card;
+      });
+      return changed ? next : prev;
+    });
+  }, [dailyPlansByCard]);
+
   const exceptions: PlanException[] = useMemo(
     () => computePlanExceptions(plans, lines, dailyPlansByCard),
     [plans, lines, dailyPlansByCard]
@@ -523,8 +760,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     logAction('Update', 'System Header', `Switched planner persona to ${role}`);
   };
   const setAccessRole = (role: AccessRole) => {
-    setAccessRoleState(role);
-    logAction('Update', 'User Control', `Switched active access control role to ${role}`);
+    // Enforce zero-trust: non-admin accounts cannot escalate to Admin
+    const resolvedRole: AccessRole = role === 'Admin' && !isAuthorizedAdmin ? 'Management' : role;
+    setAccessRoleState(resolvedRole);
+    logAction('Update', 'User Control', `Switched active access control role to ${resolvedRole}`);
   };
 
   // Central Auto-Plan function with Undo Toast
@@ -575,6 +814,109 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const dismissPlanToast = () => setLastPlanToast(null);
 
+  // Automatically transfer / sync style-related information from order entry into Master Data Style Library
+  const buildStyleEntryFromOrder = (
+    orderInfo: Partial<PlanCard>,
+    line?: ProductionLine
+  ): Style | null => {
+    const code = (orderInfo.style || '').trim();
+    if (!code) return null;
+
+    const category = (orderInfo.item || orderInfo.category || 'General Apparel').trim();
+    const buyer = (orderInfo.buyer || 'General').trim();
+    const smv = orderInfo.smv && orderInfo.smv > 0 ? orderInfo.smv : 10;
+    const ops = orderInfo.operators ?? line?.operators ?? 38;
+    const hlp = orderInfo.helpers ?? line?.helpers ?? 8;
+    const standardManpower = ops + hlp;
+    const targetEfficiency =
+      orderInfo.planEff ?? orderInfo.efficiencyPercent ?? line?.targetEfficiency ?? 60;
+    const ramp =
+      rampProfiles.find(r => r.id === orderInfo.rampProfileId) || rampProfiles[0];
+    const colorPart = orderInfo.color?.trim() ? ` (${orderInfo.color.trim()})` : '';
+    const routePart = orderInfo.route ? ` · ${orderInfo.route}` : '';
+
+    return {
+      id: `sty-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      code,
+      buyer,
+      category,
+      smv,
+      description: `${buyer} — ${category}${colorPart}${routePart}`,
+      standardManpower,
+      targetEfficiency,
+      machineBreakdown: {
+        lockstitch: Math.max(8, Math.round(ops * 0.45)),
+        overlock: Math.max(6, Math.round(ops * 0.35)),
+        flatlock: Math.max(2, Math.round(ops * 0.12)),
+        barTack: 2,
+        special: 1
+      },
+      learningCurve: ramp?.name || 'Standard 500 (Default)',
+      route: orderInfo.route || 'Solid',
+      color: orderInfo.color?.trim() || undefined,
+      fob: orderInfo.fob && orderInfo.fob > 0 ? orderInfo.fob : undefined,
+      cmPerPc: orderInfo.cmPerPc && orderInfo.cmPerPc > 0 ? orderInfo.cmPerPc : undefined,
+      sourcePo: orderInfo.poNumber?.trim() || undefined,
+      syncedFromOrder: true
+    };
+  };
+
+  const syncStyleToLibrary = (orderInfo: Partial<PlanCard>, line?: ProductionLine) => {
+    const candidate = buildStyleEntryFromOrder(orderInfo, line);
+    if (!candidate) return;
+
+    const normCode = candidate.code.toLowerCase();
+    const normBuyer = candidate.buyer.toLowerCase();
+
+    const alreadyExists = styles.some(s => s.code.trim().toLowerCase() === normCode);
+
+    setStyles(prev => {
+      const exactIdx = prev.findIndex(
+        s => s.code.trim().toLowerCase() === normCode && s.buyer.trim().toLowerCase() === normBuyer
+      );
+      const codeOnlyIdx =
+        exactIdx >= 0 ? exactIdx : prev.findIndex(s => s.code.trim().toLowerCase() === normCode);
+
+      if (codeOnlyIdx >= 0) {
+        const existing = prev[codeOnlyIdx];
+        const merged: Style = {
+          ...existing,
+          buyer: candidate.buyer || existing.buyer,
+          category: candidate.category || existing.category,
+          smv: candidate.smv > 0 ? candidate.smv : existing.smv,
+          description: existing.syncedFromOrder ? candidate.description : existing.description,
+          standardManpower: candidate.standardManpower || existing.standardManpower,
+          targetEfficiency: candidate.targetEfficiency || existing.targetEfficiency,
+          route: candidate.route || existing.route,
+          color: candidate.color || existing.color,
+          fob: candidate.fob ?? existing.fob,
+          cmPerPc: candidate.cmPerPc ?? existing.cmPerPc,
+          sourcePo: candidate.sourcePo || existing.sourcePo,
+          syncedFromOrder: true
+        };
+        const updated = [...prev];
+        updated[codeOnlyIdx] = merged;
+        return updated;
+      }
+
+      return [candidate, ...prev];
+    });
+
+    if (alreadyExists) {
+      logAction(
+        'Update',
+        'Master Data',
+        `Updated Style "${candidate.code}" in Style Library from order ${candidate.sourcePo || 'update'}`
+      );
+    } else {
+      logAction(
+        'Create',
+        'Master Data',
+        `Auto-transferred Style "${candidate.code}" (${candidate.category}, SMV ${candidate.smv}) to Style Library from order ${candidate.sourcePo || 'entry'}`
+      );
+    }
+  };
+
   // Plan Mutations (all trigger auto-plan automatically)
   const addPlan = (planData: Omit<PlanCard, 'id'>) => {
     const line = lines.find(l => l.id === planData.lineId);
@@ -599,6 +941,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       originalQty: planData.originalQty ?? planData.orderQty
     };
 
+    // Automatically transfer style information into Master Data -> Style Library
+    syncStyleToLibrary(newPlan, line);
+
     const next = [newPlan, ...plans];
     if (newPlan.lineId) {
       commitWithAutoPlan(
@@ -619,7 +964,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existing = plans.find(p => p.id === id);
     if (!existing) return;
 
-    const next = plans.map(p => (p.id === id ? { ...p, ...updates } : p));
+    const mergedOrder: PlanCard = { ...existing, ...updates };
+    if (
+      updates.style !== undefined ||
+      updates.smv !== undefined ||
+      updates.category !== undefined ||
+      updates.item !== undefined ||
+      updates.color !== undefined ||
+      updates.route !== undefined ||
+      updates.fob !== undefined ||
+      updates.cmPerPc !== undefined
+    ) {
+      const targetLine = lines.find(l => l.id === mergedOrder.lineId);
+      syncStyleToLibrary(mergedOrder, targetLine);
+    }
+
+    const next = plans.map(p => (p.id === id ? mergedOrder : p));
     const affectedLineIds = new Set<string>();
     if (existing.lineId) affectedLineIds.add(existing.lineId);
     if (updates.lineId) affectedLineIds.add(updates.lineId);
@@ -949,6 +1309,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         startDate: safeStart,
         autoSuggested: Boolean(autoSuggested)
       };
+      syncStyleToLibrary(newCard, line);
       nextPlans = [newCard, ...plans];
     }
 
@@ -1184,12 +1545,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const recordProcessActual = (cardId: string, process: ProcessKey, date: string, actualQty: number) => {
+  const recordProcessActual = (
+    cardId: string,
+    process: ProcessKey,
+    date: string,
+    actualQty: number,
+    note?: string
+  ) => {
     const target = plans.find(p => p.id === cardId);
     if (!target) return;
 
     const safeActual = Math.max(0, Math.round(actualQty));
     const actualKey = `${process}:${date}`;
+    const nowIso = new Date().toISOString();
+    const todayStr = nowIso.slice(0, 10);
+    const targetLine = lines.find(l => l.id === target.lineId) || null;
+
+    const prevSnapshot = computeOrderProductionSnapshot({
+      card: target,
+      line: targetLine,
+      processPlans: dailyPlansByCard[cardId],
+      bulletins: operationBulletins,
+      styles,
+      criteria: productionCompletionCriteria,
+      todayStr
+    });
+
+    const stageKey: ProductionStageKey | null =
+      process === 'CUT_SOLID' || process === 'CUT_PE'
+        ? 'CUT'
+        : process === 'SEW'
+          ? 'SEW'
+          : process === 'FIN'
+            ? 'FIN'
+            : null;
+
+    let stageTransitionLog: string | null = null;
 
     const next = plans.map(p => {
       if (p.id !== cardId) return p;
@@ -1225,21 +1616,112 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAtRisk = rebal.etdAtRisk;
       }
 
-      return {
+      // Maintain deduplicated daily production transaction history (one record per order+stage+date)
+      let updatedHistory: ProductionTransaction[] = [...(p.productionHistory || [])];
+      if (stageKey) {
+        const txKey = `${p.id}:${stageKey}:${date}`;
+        const existingIdx = updatedHistory.findIndex(tx => tx.transactionKey === txKey);
+        const txRecord: ProductionTransaction = {
+          id: existingIdx >= 0 ? updatedHistory[existingIdx].id : `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          transactionKey: txKey,
+          orderId: p.id,
+          poNumber: p.poNumber,
+          styleCode: p.style,
+          stage: stageKey,
+          date,
+          qty: safeActual,
+          lineId: p.lineId || undefined,
+          recordedBy: userName,
+          recordedAt: nowIso,
+          note: note?.trim() || undefined
+        };
+        if (existingIdx >= 0) {
+          updatedHistory[existingIdx] = txRecord;
+        } else {
+          updatedHistory = [txRecord, ...updatedHistory];
+        }
+      }
+
+      const candidateCard: PlanCard = {
         ...p,
         actuals: updatedActuals,
         sewnQty: updatedSewnQty,
         endDate: updatedEndDate,
-        atRisk: updatedAtRisk
+        atRisk: updatedAtRisk,
+        productionHistory: updatedHistory,
+        updatedAt: nowIso
+      };
+
+      // Re-evaluate automatic Production Lifecycle (Order Created -> Planning -> Cutting -> Sewing -> Finishing -> Production Completed)
+      const nextSnapshot = computeOrderProductionSnapshot({
+        card: candidateCard,
+        line: targetLine,
+        processPlans: dailyPlansByCard[cardId],
+        bulletins: operationBulletins,
+        styles,
+        criteria: productionCompletionCriteria,
+        todayStr
+      });
+
+      let nextPresentStatus = candidateCard.presentStatus;
+      let nextRunStatus = candidateCard.runStatus;
+      let nextCompletedAt = candidateCard.productionCompletedAt;
+
+      if (nextSnapshot.isProductionCompleted) {
+        nextPresentStatus = 'Packed';
+        nextRunStatus = 'Finished';
+        if (!nextCompletedAt) nextCompletedAt = nowIso;
+      } else if (nextSnapshot.overallStatus === 'Finishing In Progress') {
+        nextPresentStatus = 'Finishing';
+        nextRunStatus = 'Running';
+        nextCompletedAt = undefined;
+      } else if (nextSnapshot.overallStatus === 'Sewing In Progress') {
+        nextPresentStatus = 'Sewing';
+        nextRunStatus = 'Running';
+        nextCompletedAt = undefined;
+      } else if (nextSnapshot.overallStatus === 'Cutting In Progress') {
+        nextPresentStatus = 'Cutting';
+        nextRunStatus = 'Running';
+        nextCompletedAt = undefined;
+      }
+
+      if (nextSnapshot.overallStatus !== prevSnapshot.overallStatus) {
+        stageTransitionLog = `Order PO ${p.poNumber} (Style ${p.style}) lifecycle transitioned: ${prevSnapshot.overallStatus} → ${nextSnapshot.overallStatus}`;
+      }
+
+      return {
+        ...candidateCard,
+        styleId: nextSnapshot.styleId || candidateCard.styleId,
+        operationBulletinId: nextSnapshot.ob.bulletinId || candidateCard.operationBulletinId,
+        presentStatus: nextPresentStatus,
+        runStatus: nextRunStatus,
+        productionStage: nextSnapshot.overallStatus,
+        productionCompletedAt: nextCompletedAt
       };
     });
 
     setPlans(next);
     logAction(
       'ACTUAL_ENTRY',
-      'Process Timeline (FRP)',
-      `Recorded actual output for PO ${target.poNumber} [${process} @ ${date}] = ${safeActual.toLocaleString()} pcs`
+      'Production Tracking',
+      `Recorded actual output for PO ${target.poNumber} [${process} @ ${date}] = ${safeActual.toLocaleString()} pcs${note?.trim() ? ` (${note.trim()})` : ''}`
     );
+    if (stageTransitionLog) {
+      logAction('Update', 'Production Lifecycle', stageTransitionLog);
+    }
+  };
+
+  const recordStageProduction = (
+    cardId: string,
+    stage: ProductionStageKey,
+    date: string,
+    actualQty: number,
+    note?: string
+  ) => {
+    const target = plans.find(p => p.id === cardId);
+    if (!target) return;
+    const processKey = getStageProcessKeyForRoute(stage, target.route);
+    recordProcessActual(cardId, processKey, date, actualQty, note);
   };
 
   // Import parsed Turag Nov-2026 CSV/Excel rows into live factories/units/lines/plans
@@ -1400,6 +1882,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setBuyers(buyerList);
     setPlans(prev => (replaceExisting ? importedCards : [...importedCards, ...prev]));
 
+    // Sync any newly imported styles into Master Data Style Library
+    setStyles(prev => {
+      const nextStyles = [...prev];
+      importedCards.forEach(card => {
+        const lineObj = lineList.find(l => l.id === card.lineId);
+        const candidate = buildStyleEntryFromOrder(card, lineObj);
+        if (!candidate) return;
+        const exists = nextStyles.some(
+          s => s.code.trim().toLowerCase() === candidate.code.trim().toLowerCase()
+        );
+        if (!exists) {
+          nextStyles.unshift(candidate);
+        }
+      });
+      return nextStyles;
+    });
+
     addImportLog({
       fileName,
       targetModule: 'Planning Board',
@@ -1511,6 +2010,96 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStyles(prev => [...prev, newStyle]);
     logAction('Create', 'Master Data', `Added style master ${newStyle.code} (${newStyle.category})`);
   };
+
+  const updateStyle = (id: string, updates: Partial<Style>) => {
+    setStyles(prev => prev.map(s => (s.id === id ? { ...s, ...updates } : s)));
+    logAction('Update', 'Master Data', `Updated style master ${updates.code || id}`);
+  };
+
+  const upsertStyleByCode = useCallback(
+    (
+      rawCode: string,
+      updates: Partial<Omit<Style, 'id' | 'code'>>,
+      options?: { silent?: boolean }
+    ) => {
+      const code = rawCode.trim();
+      if (!code) return;
+      const norm = code.toUpperCase();
+      setStyles(prev => {
+        const idx = prev.findIndex(s => s.code.trim().toUpperCase() === norm);
+        if (idx >= 0) {
+          const existing = prev[idx];
+          const merged: Style = {
+            ...existing,
+            ...updates,
+            code: existing.code,
+            buyer: updates.buyer ?? existing.buyer,
+            category: updates.category ?? existing.category,
+            smv:
+              updates.smv !== undefined && updates.smv > 0
+                ? Number(updates.smv.toFixed(2))
+                : existing.smv,
+            standardManpower:
+              updates.standardManpower !== undefined && updates.standardManpower > 0
+                ? Math.round(updates.standardManpower)
+                : existing.standardManpower,
+            targetEfficiency:
+              updates.targetEfficiency !== undefined && updates.targetEfficiency > 0
+                ? Math.round(updates.targetEfficiency)
+                : existing.targetEfficiency,
+            color: updates.color !== undefined ? updates.color : existing.color,
+            imageDataUrl:
+              updates.imageDataUrl !== undefined ? updates.imageDataUrl : existing.imageDataUrl,
+            syncedFromIE: updates.syncedFromIE ?? existing.syncedFromIE
+          };
+          const next = [...prev];
+          next[idx] = merged;
+          return next;
+        }
+        const created: Style = {
+          id: `sty-ie-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          code,
+          buyer: updates.buyer || 'HANES',
+          category: updates.category || 'Garment',
+          smv: updates.smv && updates.smv > 0 ? Number(updates.smv.toFixed(2)) : 0,
+          description:
+            updates.description ||
+            `${updates.buyer || 'Turag'} ${updates.category || 'Style'} (${code})`,
+          standardManpower:
+            updates.standardManpower && updates.standardManpower > 0
+              ? Math.round(updates.standardManpower)
+              : 26,
+          targetEfficiency:
+            updates.targetEfficiency && updates.targetEfficiency > 0
+              ? Math.round(updates.targetEfficiency)
+              : 100,
+          machineBreakdown: updates.machineBreakdown || {
+            lockstitch: 0,
+            overlock: 0,
+            flatlock: 0,
+            barTack: 0,
+            special: 0
+          },
+          learningCurve: updates.learningCurve || 'Standard 500 (Default)',
+          color: updates.color,
+          unit: updates.unit,
+          chassisId: updates.chassisId,
+          layoutBy: updates.layoutBy,
+          size: updates.size,
+          estimatedQty: updates.estimatedQty,
+          costingBasis: updates.costingBasis,
+          imageDataUrl: updates.imageDataUrl,
+          bulletinStatus: updates.bulletinStatus,
+          syncedFromIE: true
+        };
+        return [...prev, created];
+      });
+      if (!options?.silent) {
+        logAction('Update', 'Style Library', `Synced style ${code} from IE & CAD Operation Bulletin`);
+      }
+    },
+    []
+  );
 
   const addMachine = (machineData: Omit<Machine, 'id'>) => {
     const newMachine = { ...machineData, id: `m-${Date.now()}` };
@@ -1672,6 +2261,187 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateTNALeadTimes = (updates: Partial<TNALeadTimeConfig>) => {
+    setTnaLeadTimes(prev => ({ ...prev, ...updates }));
+    logAction('Update', 'Planning Engine', `Updated T&A process lead times (${Object.keys(updates).join(', ')})`);
+  };
+
+  /**
+   * SECTION 11 — Centralized Planning Calculation & Revision Safety Service
+   * Recalculates only the affected order, preserves actual production & completed T&A dates,
+   * prevents duplicate milestones, and saves a revision snapshot.
+   */
+  const recalculateProductionPlan = (
+    orderId: string,
+    changes: Partial<ProductionPlan>,
+    summaryNote?: string
+  ): PlanGenerationResult | null => {
+    const existing = plans.find(p => p.id === orderId);
+    if (!existing) return null;
+
+    const targetLineId = changes.lineId !== undefined ? changes.lineId : existing.lineId;
+    const line = lines.find(l => l.id === targetLineId);
+    const baseProdPlan = planCardToProductionPlan(existing, line);
+
+    const mergedPlan: ProductionPlan = {
+      ...baseProdPlan,
+      ...changes,
+      id: existing.id,
+      orderNo: changes.orderNo ?? existing.poNumber,
+      existingMilestones: existing.tnaMilestones || baseProdPlan.existingMilestones,
+      updatedAt: new Date().toISOString()
+    };
+
+    const result = runProductionPlanEngine(mergedPlan, factoryCalendar, {
+      existingPlans: plans,
+      lines,
+      leadTimes: tnaLeadTimes,
+      referenceToday: '2026-11-11'
+    });
+
+    const nextVersion = (existing.revisions?.length || 0) + 1;
+    const revision: PlanRevision = {
+      version: nextVersion,
+      timestamp: new Date().toISOString(),
+      changedBy: `${userName} [${accessRole}]`,
+      planningMode: result.planningMode,
+      summary:
+        summaryNote ||
+        `${result.planningMode} recalc: ${result.sewingStartDate} → ${result.sewingEndDate} (Ex-fac ${result.exFactoryDate})`,
+      sewingStartDate: result.sewingStartDate,
+      sewingEndDate: result.sewingEndDate,
+      exFactoryDate: result.exFactoryDate,
+      orderQty: mergedPlan.orderQty,
+      lineId: mergedPlan.lineId,
+      manpower: mergedPlan.manpower,
+      plannedEfficiency: mergedPlan.plannedEfficiency,
+      feasibilityStatus: result.feasibilityStatus
+    };
+
+    const ops = Math.max(1, Math.round(mergedPlan.manpower * 0.8));
+    const hlp = Math.max(0, mergedPlan.manpower - ops);
+
+    const assignedPriority =
+      mergedPlan.lineId && (!existing.priority || existing.lineId !== mergedPlan.lineId)
+        ? Math.max(
+            0,
+            ...plans
+              .filter(p => p.id !== orderId && p.lineId === mergedPlan.lineId)
+              .map(p => p.priority ?? 0)
+          ) + 1
+        : existing.priority;
+
+    const prevSnapshot = plans;
+    const updatedPlans = plans.map(p => {
+      if (p.id !== orderId) return p;
+      return {
+        ...p,
+        orderQty: mergedPlan.orderQty,
+        smv: mergedPlan.smv,
+        lineId: mergedPlan.lineId,
+        priority: assignedPriority,
+        route: mergedPlan.route || p.route || 'Solid',
+        operators: ops,
+        helpers: hlp,
+        hoursPerDay: mergedPlan.workingHours,
+        planEff: mergedPlan.plannedEfficiency,
+        efficiencyPercent: mergedPlan.plannedEfficiency,
+        dayTarget: result.dailyCapacity,
+        plannedPcsPerDay: result.dailyCapacity,
+        startDate: result.sewingStartDate || p.startDate,
+        endDate: result.sewingEndDate || p.endDate,
+        shipDate: result.exFactoryDate || p.shipDate,
+        updatedEtd: result.exFactoryDate || p.updatedEtd,
+        planningMode: result.planningMode,
+        feasibilityStatus: result.feasibilityStatus,
+        requiredWorkingDays: result.requiredWorkingDays,
+        fabricReadyDate: mergedPlan.fabricReadyDate || undefined,
+        fabricInspected: mergedPlan.fabricInspected,
+        cuttingDailyCapacity: mergedPlan.cuttingDailyCapacity,
+        tnaMilestones: result.tnaMilestones,
+        atRisk: result.feasibilityStatus === 'AT_RISK' || result.feasibilityStatus === 'OVERLOADED',
+        atRiskReason: result.alerts[0]?.message,
+        // Preserve actual production records (sewnQty & actuals) untouched
+        sewnQty: p.sewnQty,
+        actuals: p.actuals,
+        revisions: [revision, ...(p.revisions || [])].slice(0, 25),
+        updatedAt: revision.timestamp
+      };
+    });
+
+    setPlans(updatedPlans);
+    setLastPlanToast({
+      id: `toast-${Date.now()}`,
+      message: `Saved Rev v${nextVersion} (${result.planningMode}) for ${existing.poNumber}: ${result.sewingStartDate} → ${result.sewingEndDate}`,
+      prevPlans: prevSnapshot
+    });
+    logAction(
+      'AUTO_PLAN',
+      'Planning Engine',
+      `Committed Rev v${nextVersion} (${result.planningMode}) for PO ${existing.poNumber} on Line ${line?.lineNo || mergedPlan.lineId}: Sewing ${result.sewingStartDate} → ${result.sewingEndDate}, Ex-factory ${result.exFactoryDate}, Status ${result.feasibilityStatus}`
+    );
+
+    return result;
+  };
+
+  const updateTNAMilestoneActual = (
+    orderId: string,
+    activity: string,
+    updates: {
+      actualStartDate?: string | null;
+      actualEndDate?: string | null;
+      status?: TNAMilestone['status'];
+    }
+  ) => {
+    const existing = plans.find(p => p.id === orderId);
+    if (!existing) return;
+
+    const line = lines.find(l => l.id === existing.lineId);
+    let currentMilestones = existing.tnaMilestones;
+    if (!currentMilestones || currentMilestones.length === 0) {
+      const gen = runProductionPlanEngine(planCardToProductionPlan(existing, line), factoryCalendar, {
+        existingPlans: plans,
+        lines,
+        leadTimes: tnaLeadTimes,
+        referenceToday: '2026-11-11'
+      });
+      currentMilestones = gen.tnaMilestones;
+    }
+
+    const updatedMilestones = currentMilestones.map(m => {
+      if (m.activity !== activity) return m;
+      const actualStartDate = updates.actualStartDate !== undefined ? updates.actualStartDate : m.actualStartDate;
+      const actualEndDate = updates.actualEndDate !== undefined ? updates.actualEndDate : m.actualEndDate;
+      let status: TNAMilestone['status'] = updates.status || m.status;
+      if (actualEndDate && !updates.status) status = 'COMPLETED';
+      else if (actualStartDate && !actualEndDate && !updates.status) status = 'IN_PROGRESS';
+
+      let varianceDays = m.varianceDays;
+      if (actualEndDate && m.plannedEndDate) {
+        varianceDays = workingDayDiff(m.plannedEndDate, actualEndDate, factoryCalendar);
+      } else if (actualStartDate && m.plannedStartDate) {
+        varianceDays = workingDayDiff(m.plannedStartDate, actualStartDate, factoryCalendar);
+      }
+
+      return {
+        ...m,
+        actualStartDate,
+        actualEndDate,
+        status,
+        varianceDays
+      };
+    });
+
+    setPlans(prev =>
+      prev.map(p => (p.id === orderId ? { ...p, tnaMilestones: updatedMilestones, updatedAt: new Date().toISOString() } : p))
+    );
+    logAction(
+      'ACTUAL_ENTRY',
+      'T&A Milestones',
+      `Updated T&A actual for PO ${existing.poNumber} [${activity}] — Start: ${updates.actualStartDate ?? 'unchanged'}, End: ${updates.actualEndDate ?? 'unchanged'}`
+    );
+  };
+
   const resetToDemoData = () => {
     setFactories(INITIAL_FACTORIES);
     setUnits(INITIAL_UNITS);
@@ -1685,6 +2455,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRampProfiles(DEFAULT_RAMP_PROFILES);
     setProcessOffsets(DEFAULT_PROCESS_OFFSETS);
     setPrtEmbModeState('parallel');
+    setTnaLeadTimes(DEFAULT_TNA_LEAD_TIMES);
     setImportLogs(INITIAL_IMPORT_LOGS);
     setAuditLogs(INITIAL_AUDIT_LOGS);
     setLastAutoResolveProposal(null);
@@ -1725,9 +2496,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         prtEmbMode,
         importLogs,
         auditLogs,
+        operationBulletins,
+        productionCompletionCriteria,
+        updateProductionCompletionCriteria,
+        openOperationBulletinForStyle,
         calendarContext,
+        factoryCalendar,
+        tnaLeadTimes,
+        updateTNALeadTimes,
         dailyPlansByCard,
         exceptions,
+        recalculateProductionPlan,
+        updateTNAMilestoneActual,
         lastPlanToast,
         autoPlan,
         undoAutoPlan,
@@ -1747,6 +2527,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetAllocationToAuto,
         resetLineToAuto,
         recordProcessActual,
+        recordStageProduction,
         importTuragCsvRows,
         addFactory,
         updateFactory,
@@ -1758,6 +2539,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addBuyer,
         updateBuyer,
         addStyle,
+        updateStyle,
+        upsertStyleByCode,
         addMachine,
         updateMachine,
         updateCalendarDay,

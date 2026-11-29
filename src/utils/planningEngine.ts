@@ -37,24 +37,10 @@ export const OVERRIDE_REASONS: string[] = [
 export const DEFAULT_RAMP_PROFILES: RampProfile[] = [
   {
     id: 'ramp-standard-500',
-    name: 'Standard 500 (Default)',
-    mode: 'pcs',
-    values: [500, 800, 1000],
-    description: 'Day 1: 500 pcs · Day 2: 800 pcs · Day 3+: Day Target'
-  },
-  {
-    id: 'ramp-percent-50-80',
-    name: '% of Target (50/80/100%)',
+    name: 'Full Plan Target (100%)',
     mode: 'percent',
-    values: [50, 80, 100],
-    description: 'Day 1: 50% · Day 2: 80% · Day 3+: 100% of Day Target'
-  },
-  {
-    id: 'ramp-complex-style',
-    name: 'Complex Style',
-    mode: 'pcs',
-    values: [150, 350, 550, 734, 800],
-    description: 'Day 1: 150 · Day 2: 350 · Day 3: 550 · Day 4: 734 · Day 5: 800 · Day 6+: Day Target'
+    values: [100],
+    description: 'Every working day uses 100% of planned Day Target from Day 1'
   }
 ];
 
@@ -319,20 +305,9 @@ export function getProcessOffset(
   return scoped.offsetWorkingDays;
 }
 
-/** Resolve day N's (0-indexed) ramp-up capacity, capped at dayTarget */
-export function getRampDayCapacity(dayIndex: number, dayTarget: number, profile?: RampProfile): number {
-  const safeTarget = Math.max(1, dayTarget);
-  if (!profile || profile.values.length === 0) {
-    return safeTarget;
-  }
-  if (dayIndex >= profile.values.length) {
-    return safeTarget;
-  }
-  const val = profile.values[dayIndex];
-  if (profile.mode === 'percent') {
-    return Math.min(safeTarget, Math.max(1, Math.round((safeTarget * val) / 100)));
-  }
-  return Math.min(safeTarget, Math.max(1, Math.round(val)));
+/** Resolve daily capacity directly from the planned Day Target (no first-day qty / ramp-up reduction) */
+export function getRampDayCapacity(_dayIndex: number, dayTarget: number, _profile?: RampProfile): number {
+  return Math.max(1, Math.round(dayTarget));
 }
 
 export interface FillSewingPlanParams {
@@ -359,8 +334,8 @@ export interface FillSewingPlanResult {
 }
 
 /**
- * Generates day-wise sewing quantities with ramp-up, optional same-day changeover cap,
- * locked manual overrides, and exact order quantity balancing (never drops pcs).
+ * Generates day-wise sewing quantities using the full planned Day Target from Day 1,
+ * respecting locked manual overrides and exact order quantity balancing (never drops pcs).
  */
 export function fillSewingPlan(params: FillSewingPlanParams): FillSewingPlanResult {
   const {
@@ -368,10 +343,8 @@ export function fillSewingPlan(params: FillSewingPlanParams): FillSewingPlanResu
     orderQty,
     startDate,
     dayTarget,
-    rampProfile = DEFAULT_RAMP_PROFILES[0],
     calendar = {},
     overrides = {},
-    firstDayRemainingCap,
     actuals = {}
   } = params;
 
@@ -416,7 +389,6 @@ export function fillSewingPlan(params: FillSewingPlanParams): FillSewingPlanResu
 
   const dailyPlans: DailyPlan[] = [];
   let current = safeStart;
-  let workingDayIndex = 0;
   let guard = 0;
 
   while ((remaining > 0 || (maxLockedDate && current <= maxLockedDate)) && guard < 1200) {
@@ -441,13 +413,8 @@ export function fillSewingPlan(params: FillSewingPlanParams): FillSewingPlanResu
             overriddenAt: ov.overriddenAt
           });
         }
-        workingDayIndex++;
       } else if (unlockedBudget > 0 && remaining > 0) {
-        let cap = getRampDayCapacity(workingDayIndex, safeTarget, rampProfile);
-        if (workingDayIndex === 0 && firstDayRemainingCap !== undefined && firstDayRemainingCap > 0) {
-          cap = Math.min(cap, firstDayRemainingCap);
-        }
-        const assigned = Math.min(cap, unlockedBudget, remaining);
+        const assigned = Math.min(safeTarget, unlockedBudget, remaining);
         if (assigned > 0) {
           dailyPlans.push({
             allocationId,
@@ -460,7 +427,6 @@ export function fillSewingPlan(params: FillSewingPlanParams): FillSewingPlanResu
           });
           unlockedBudget -= assigned;
           remaining -= assigned;
-          workingDayIndex++;
         }
       }
     }
@@ -671,7 +637,6 @@ export function resequenceLine(params: {
   const dailyPlansByCard: Record<string, Record<ProcessKey, DailyPlan[]>> = {};
 
   let prevPed: string | null = null;
-  let prevLastDayRemainingCap: number | undefined = undefined;
 
   sorted.forEach((card, idx) => {
     const operators = card.operators ?? line.operators ?? Math.max(1, Math.round(line.manpower * 0.8));
@@ -686,24 +651,18 @@ export function resequenceLine(params: {
     const rampProfile =
       rampProfiles.find(r => r.id === card.rampProfileId) || rampProfiles[0] || DEFAULT_RAMP_PROFILES[0];
 
-    // Priority 1 uses entered startDate; Priority n >= 2 chains from prevPed with same-day changeover
-    // unless card has explicit start date strictly later than prevPed or manual sewing override on its startDate
+    // Priority 1 uses entered startDate; Priority n >= 2 starts on the next working day after prevPed
+    // unless card has an explicit start date strictly later than prevPed or manual sewing override on its startDate
     const hasManualStart = Boolean(
       card.overrides &&
         (card.overrides[card.startDate]?.locked || card.overrides[`SEW:${card.startDate}`]?.locked)
     );
 
     let effectiveStart = card.startDate;
-    let changeoverCap: number | undefined = undefined;
 
     if (idx > 0 && prevPed && !hasManualStart) {
       if (effectiveStart <= prevPed) {
-        effectiveStart = prevPed;
-        if (prevLastDayRemainingCap !== undefined && prevLastDayRemainingCap > 0) {
-          changeoverCap = prevLastDayRemainingCap;
-        } else {
-          effectiveStart = shiftWorkingDays(prevPed, 1, calendar);
-        }
+        effectiveStart = shiftWorkingDays(prevPed, 1, calendar);
       }
     }
 
@@ -715,7 +674,6 @@ export function resequenceLine(params: {
       rampProfile,
       calendar,
       overrides: card.overrides,
-      firstDayRemainingCap: changeoverCap,
       actuals: card.actuals
     });
 
@@ -760,8 +718,6 @@ export function resequenceLine(params: {
     dailyPlansByCard[card.id] = allProcs;
 
     prevPed = sewResult.ped;
-    const leftoverOnLastDay = Math.max(0, dayTarget - sewResult.lastDayUsedQty);
-    prevLastDayRemainingCap = leftoverOnLastDay >= 100 ? leftoverOnLastDay : 0;
   });
 
   return { updatedCards, dailyPlansByCard };

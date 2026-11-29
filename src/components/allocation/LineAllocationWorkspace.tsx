@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { LineSuggestion, PlanCard } from '../../types';
+import { LineSuggestion, PlanCard, PlanningMode } from '../../types';
 import {
   Workflow,
   Plus,
@@ -14,7 +14,8 @@ import {
   GitMerge,
   Lock,
   CheckCircle2,
-  X
+  X,
+  Flame
 } from 'lucide-react';
 import {
   calcDayTarget,
@@ -27,8 +28,11 @@ import {
   suggestLines,
   validateAllocation
 } from '../../utils/planningEngine';
+import { generateBackwardPlan } from '../../utils/productionPlanningEngine';
+import { PlanningModeSelector } from '../engine/PlanningModeSelector';
 import { ProcessTimelineModal } from '../planning/ProcessTimelineModal';
 import { ProposalModal } from '../planning/ProposalModal';
+import { LineDayWiseLoadPanel } from './LineDayWiseLoadPanel';
 
 export const LineAllocationWorkspace: React.FC = () => {
   const {
@@ -38,6 +42,8 @@ export const LineAllocationWorkspace: React.FC = () => {
     plans,
     rampProfiles,
     calendarContext,
+    factoryCalendar,
+    tnaLeadTimes,
     accessRole,
     selectedOrderForAllocation,
     setSelectedOrderForAllocation,
@@ -51,6 +57,8 @@ export const LineAllocationWorkspace: React.FC = () => {
 
   const [selectedLineId, setSelectedLineId] = useState<string>(activeLines[0]?.id || lines[0]?.id || '');
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
+  const [showDayWiseLoad, setShowDayWiseLoad] = useState<boolean>(false);
+  const [drawerOrderScope, setDrawerOrderScope] = useState<'UNASSIGNED' | 'ALLOCATED'>('UNASSIGNED');
   const [frpCard, setFrpCard] = useState<PlanCard | null>(null);
   const [confirmResetLine, setConfirmResetLine] = useState<boolean>(false);
 
@@ -67,16 +75,26 @@ export const LineAllocationWorkspace: React.FC = () => {
   const [planEff, setPlanEff] = useState<number>(60);
   const [rampProfileId, setRampProfileId] = useState<string>(rampProfiles[0]?.id || 'ramp-standard-500');
   const [startDate, setStartDate] = useState<string>('2026-11-18');
+  const [drawerPlanningMode, setDrawerPlanningMode] = useState<PlanningMode>('FORWARD');
+  const [drawerExFactoryDate, setDrawerExFactoryDate] = useState<string>('2026-12-10');
 
   const selectedLine = useMemo(
     () => lines.find(l => l.id === selectedLineId) || activeLines[0],
     [lines, selectedLineId, activeLines]
   );
 
-  // Unallocated orders + existing orders available to allocate
+  // Segregated order lists: Unassigned (assign to new line) vs Allocated (update existing line)
   const unallocatedOrders = useMemo(
     () => plans.filter(p => !p.lineId || !lines.some(l => l.id === p.lineId)),
     [plans, lines]
+  );
+  const allocatedOrders = useMemo(
+    () => plans.filter(p => Boolean(p.lineId && lines.some(l => l.id === p.lineId))),
+    [plans, lines]
+  );
+  const drawerScopedOrders = useMemo(
+    () => (drawerOrderScope === 'UNASSIGNED' ? unallocatedOrders : allocatedOrders),
+    [drawerOrderScope, unallocatedOrders, allocatedOrders]
   );
 
   // Selected line's priority-sorted allocations
@@ -110,6 +128,8 @@ export const LineAllocationWorkspace: React.FC = () => {
     if (selectedOrderForAllocation) {
       const ord = plans.find(p => p.id === selectedOrderForAllocation);
       if (ord && selectedLine) {
+        const isAssigned = Boolean(ord.lineId && lines.some(l => l.id === ord.lineId));
+        setDrawerOrderScope(isAssigned ? 'ALLOCATED' : 'UNASSIGNED');
         setSourceOrderId(ord.id);
         setAllocatedQty(ord.orderQty);
         setOperators(selectedLine.operators ?? Math.round(selectedLine.manpower * 0.8));
@@ -120,14 +140,31 @@ export const LineAllocationWorkspace: React.FC = () => {
         const meta = lineMetaById.get(selectedLine.id);
         setStartDate(meta?.freeFrom || '2026-11-18');
         setIsDrawerOpen(true);
+        if (!isAssigned) {
+          setShowDayWiseLoad(true);
+        }
       }
       setSelectedOrderForAllocation(null);
     }
-  }, [selectedOrderForAllocation, plans, selectedLine, rampProfiles, lineMetaById, setSelectedOrderForAllocation]);
+  }, [selectedOrderForAllocation, plans, lines, selectedLine, rampProfiles, lineMetaById, setSelectedOrderForAllocation]);
 
-  const openAddDrawerForLine = (orderToPreselect?: PlanCard) => {
+  const openAddDrawerForLine = (orderToPreselect?: PlanCard, openDayWiseLoad = false) => {
     if (!selectedLine) return;
-    const ord = orderToPreselect || unallocatedOrders[0] || plans[0];
+    const isPreselectedAllocated = Boolean(
+      orderToPreselect?.lineId && lines.some(l => l.id === orderToPreselect.lineId)
+    );
+    const nextScope: 'UNASSIGNED' | 'ALLOCATED' = orderToPreselect
+      ? isPreselectedAllocated
+        ? 'ALLOCATED'
+        : 'UNASSIGNED'
+      : unallocatedOrders.length > 0
+        ? 'UNASSIGNED'
+        : 'ALLOCATED';
+    setDrawerOrderScope(nextScope);
+    const ord =
+      orderToPreselect ||
+      (nextScope === 'UNASSIGNED' ? unallocatedOrders[0] : allocatedOrders[0]) ||
+      plans[0];
     setSourceOrderId(ord?.id || '');
     setAllocatedQty(ord?.orderQty || 6000);
     setOperators(selectedLine.operators ?? Math.round(selectedLine.manpower * 0.8));
@@ -138,6 +175,28 @@ export const LineAllocationWorkspace: React.FC = () => {
     const meta = lineMetaById.get(selectedLine.id);
     setStartDate(meta?.freeFrom || '2026-11-18');
     setIsDrawerOpen(true);
+    if (openDayWiseLoad || nextScope === 'UNASSIGNED') {
+      setShowDayWiseLoad(true);
+    }
+  };
+
+  const handleSelectLineFromDayWiseLoad = (newLineId: string, suggestedStartDate?: string) => {
+    setSelectedLineId(newLineId);
+    setConfirmResetLine(false);
+    const targetLine = lines.find(l => l.id === newLineId);
+    if (targetLine) {
+      const ops = targetLine.operators ?? Math.round(targetLine.manpower * 0.8);
+      setOperators(ops);
+      setHelpers(targetLine.helpers ?? Math.max(0, targetLine.manpower - ops));
+      setHoursPerDay(targetLine.workingHours || 11);
+      setPlanEff(targetLine.targetEfficiency || 60);
+    }
+    if (suggestedStartDate) {
+      setStartDate(suggestedStartDate);
+    } else {
+      const meta = lineMetaById.get(newLineId);
+      if (meta?.freeFrom) setStartDate(meta.freeFrom);
+    }
   };
 
   const chosenOrder = useMemo(
@@ -145,16 +204,59 @@ export const LineAllocationWorkspace: React.FC = () => {
     [plans, sourceOrderId]
   );
 
-  // Live preview calculation inside the drawer
+  // Live preview calculation inside the drawer (supports Forward & Backward modes)
   const livePreview = useMemo(() => {
     if (!chosenOrder) return null;
     const smv = chosenOrder.smv || 10;
     const dayTarget = calcDayTarget(operators, helpers, hoursPerDay, planEff, smv);
     const ramp = rampProfiles.find(r => r.id === rampProfileId) || rampProfiles[0];
+
+    let effectiveStartDate = startDate;
+    let backwardAlerts: string[] = [];
+
+    if (drawerPlanningMode === 'BACKWARD' && drawerExFactoryDate) {
+      const backRes = generateBackwardPlan(
+        {
+          id: chosenOrder.id,
+          orderNo: chosenOrder.poNumber,
+          buyer: chosenOrder.buyer,
+          styleNo: chosenOrder.style,
+          productCategory: chosenOrder.item || chosenOrder.category,
+          orderQty: Math.max(1, allocatedQty),
+          smv,
+          lineId: selectedLine?.id || '',
+          manpower: Math.max(1, operators + helpers),
+          workingHours: Math.max(1, hoursPerDay),
+          plannedEfficiency: Math.max(1, planEff),
+          planningMode: 'BACKWARD',
+          plannedSewingStartDate: null,
+          plannedSewingEndDate: null,
+          plannedExFactoryDate: drawerExFactoryDate,
+          dailyCapacity: dayTarget,
+          requiredWorkingDays: 1,
+          status: 'DRAFT',
+          createdAt: '',
+          updatedAt: '',
+          route: chosenOrder.route || 'Solid'
+        },
+        factoryCalendar,
+        {
+          existingPlans: plans,
+          lines,
+          leadTimes: tnaLeadTimes,
+          referenceToday: '2026-11-11'
+        }
+      );
+      if (backRes.sewingStartDate) {
+        effectiveStartDate = backRes.sewingStartDate;
+      }
+      backwardAlerts = backRes.alerts.map(a => a.message);
+    }
+
     const sim = fillSewingPlan({
       allocationId: 'preview',
       orderQty: allocatedQty,
-      startDate,
+      startDate: effectiveStartDate,
       dayTarget,
       rampProfile: ramp,
       calendar: calendarContext
@@ -162,15 +264,18 @@ export const LineAllocationWorkspace: React.FC = () => {
     const planMin = calcPlanMinutes(allocatedQty, smv);
     const cmTk = chosenOrder.cmPerPc ?? Math.round((chosenOrder.cm || 0) * 120);
     const planTk = calcPlanAmountTk(allocatedQty, cmTk);
-    const warnings = validateAllocation({
-      allocatedQty,
-      orderBalance: chosenOrder.orderQty,
-      ped: sim.ped,
-      shipDate: chosenOrder.shipDate || chosenOrder.updatedEtd || chosenOrder.etd,
-      route: chosenOrder.route || 'Solid',
-      psd: sim.psd,
-      calendar: calendarContext
-    });
+    const warnings = [
+      ...backwardAlerts,
+      ...validateAllocation({
+        allocatedQty,
+        orderBalance: chosenOrder.orderQty,
+        ped: sim.ped,
+        shipDate: drawerPlanningMode === 'BACKWARD' ? drawerExFactoryDate : (chosenOrder.shipDate || chosenOrder.updatedEtd || chosenOrder.etd),
+        route: chosenOrder.route || 'Solid',
+        psd: sim.psd,
+        calendar: calendarContext
+      })
+    ];
 
     return {
       dayTarget,
@@ -182,7 +287,25 @@ export const LineAllocationWorkspace: React.FC = () => {
       planTk,
       warnings
     };
-  }, [chosenOrder, operators, helpers, hoursPerDay, planEff, rampProfileId, rampProfiles, allocatedQty, startDate, calendarContext]);
+  }, [
+    chosenOrder,
+    operators,
+    helpers,
+    hoursPerDay,
+    planEff,
+    rampProfileId,
+    rampProfiles,
+    allocatedQty,
+    startDate,
+    drawerPlanningMode,
+    drawerExFactoryDate,
+    selectedLine,
+    factoryCalendar,
+    plans,
+    lines,
+    tnaLeadTimes,
+    calendarContext
+  ]);
 
   const handleMovePriority = (index: number, direction: -1 | 1) => {
     if (!selectedLine) return;
@@ -206,7 +329,7 @@ export const LineAllocationWorkspace: React.FC = () => {
       hoursPerDay,
       planEff,
       rampProfileId,
-      startDate
+      startDate: drawerPlanningMode === 'BACKWARD' && livePreview ? livePreview.psd : startDate
     });
     setIsDrawerOpen(false);
   };
@@ -262,18 +385,55 @@ export const LineAllocationWorkspace: React.FC = () => {
             <span>Line Allocation &amp; Priority Sequencing</span>
           </h2>
           <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-            Load orders onto sewing lines in priority order (same-day changeover), inspect live Day Target &amp; ramp-up, and open the 8-row FRP Process Timeline
+            Load orders onto sewing lines in priority order, inspect live Day Target, and open the 8-row FRP Process Timeline
           </p>
         </div>
 
-        {unallocatedOrders.length > 0 && (
-          <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setShowDayWiseLoad(prev => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+              showDayWiseLoad
+                ? 'bg-sky-500/20 border-sky-500/50 text-sky-600 dark:text-sky-300'
+                : 'bg-[var(--color-surface-2)] border-[var(--color-border)] hover:bg-[var(--color-surface-3)]'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5 text-amber-500" />
+            <span>{showDayWiseLoad ? 'Hide Line Day-Wise Load' : 'Line Day-Wise Load'}</span>
+          </button>
+
+          {unallocatedOrders.length > 0 && (
             <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30 font-bold">
               {unallocatedOrders.length} Unallocated Order{unallocatedOrders.length > 1 ? 's' : ''} Pending
             </span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
+
+      {/* Interactive Line Day-Wise Load Matrix (choose exact line & free date) */}
+      {showDayWiseLoad && (
+        <LineDayWiseLoadPanel
+          lines={activeLines}
+          plans={plans}
+          factories={factories}
+          units={units}
+          factoryCalendar={factoryCalendar}
+          selectedLineId={selectedLine?.id || ''}
+          onSelectLine={handleSelectLineFromDayWiseLoad}
+          excludeOrderId={isDrawerOpen && drawerOrderScope === 'ALLOCATED' ? chosenOrder?.id : undefined}
+          proposedStartDate={isDrawerOpen && livePreview ? livePreview.psd : startDate}
+          proposedEndDate={isDrawerOpen && livePreview ? livePreview.ped : null}
+          orderSmv={isDrawerOpen ? chosenOrder?.smv : undefined}
+          orderQty={isDrawerOpen ? allocatedQty : undefined}
+          title={
+            isDrawerOpen && chosenOrder
+              ? `Line Day-Wise Load — Select Exact Line for ERP ${chosenOrder.erpNos?.join('/') || chosenOrder.poNumber} (${allocatedQty.toLocaleString()} pcs)`
+              : 'Line Day-Wise Load — Compare Daily Line Occupancy & Pick Exact Line'
+          }
+          onClose={() => setShowDayWiseLoad(false)}
+        />
+      )}
 
       {/* Main Split Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
@@ -386,10 +546,10 @@ export const LineAllocationWorkspace: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => openAddDrawerForLine(ord)}
+                        onClick={() => openAddDrawerForLine(ord, true)}
                         className="flex-1 px-2 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 text-[10px] font-bold cursor-pointer"
                       >
-                        Load on Line {selectedLine?.lineNo}
+                        Pick Line &amp; Load
                       </button>
                     </div>
                   )}
@@ -595,29 +755,73 @@ export const LineAllocationWorkspace: React.FC = () => {
           {/* Add Order to Line Live Preview Drawer Panel */}
           {isDrawerOpen && selectedLine && (
             <div className="bg-[var(--color-surface-2)] border-2 border-sky-500/50 rounded-xl p-5 shadow-xl space-y-4">
-              <div className="flex items-center justify-between border-b border-[var(--color-border)] pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-3">
                 <div>
                   <h3 className="text-sm font-bold flex items-center gap-2">
                     <Layers className="w-4 h-4 text-sky-500" />
                     <span>Add Order to Line {selectedLine.lineNo}</span>
                   </h3>
                   <p className="text-[11px] text-[var(--color-text-muted)]">
-                    Live calculation of Day Target, PSD → PED, learning curve ramp-up, and ETD risk check
+                    Live calculation of Day Target, PSD → PED, Forward / Backward scheduling, and ETD risk check
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsDrawerOpen(false)}
-                  className="p-1 rounded-lg hover:bg-[var(--color-surface-3)] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <PlanningModeSelector
+                    compact
+                    value={drawerPlanningMode}
+                    onChange={mode => setDrawerPlanningMode(mode)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setIsDrawerOpen(false)}
+                    className="p-1 rounded-lg hover:bg-[var(--color-surface-3)] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               <form onSubmit={handleSaveAllocation} className="space-y-4 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1 text-[var(--color-text-muted)]">Select Order (ERP / PO)</label>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                      <label className="font-semibold text-[var(--color-text-muted)]">Select Order (ERP / PO)</label>
+                      <div className="inline-flex rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-0.5 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerOrderScope('UNASSIGNED');
+                            setShowDayWiseLoad(true);
+                            const first = unallocatedOrders[0];
+                            setSourceOrderId(first?.id || '');
+                            if (first) setAllocatedQty(first.orderQty);
+                          }}
+                          className={`px-2 py-0.5 rounded font-bold transition-colors cursor-pointer ${
+                            drawerOrderScope === 'UNASSIGNED'
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                          }`}
+                        >
+                          Unassigned ({unallocatedOrders.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrawerOrderScope('ALLOCATED');
+                            const first = allocatedOrders[0];
+                            setSourceOrderId(first?.id || '');
+                            if (first) setAllocatedQty(first.orderQty);
+                          }}
+                          className={`px-2 py-0.5 rounded font-bold transition-colors cursor-pointer ${
+                            drawerOrderScope === 'ALLOCATED'
+                              ? 'bg-sky-500 text-slate-950'
+                              : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                          }`}
+                        >
+                          Allocated Line ({allocatedOrders.length})
+                        </button>
+                      </div>
+                    </div>
                     <select
                       value={sourceOrderId}
                       onChange={e => {
@@ -625,14 +829,23 @@ export const LineAllocationWorkspace: React.FC = () => {
                         const found = plans.find(p => p.id === e.target.value);
                         if (found) setAllocatedQty(found.orderQty);
                       }}
-                      className="w-full px-3 py-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)]"
+                      disabled={drawerScopedOrders.length === 0}
+                      className="w-full px-3 py-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-[var(--color-text)] disabled:opacity-60"
                     >
-                      {plans.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.lineId ? `[Line ${lines.find(l => l.id === p.lineId)?.lineNo}] ` : '[Unallocated] '}
-                          ERP {p.erpNos?.join('/') || p.poNumber} · {p.buyer} · {p.item || p.category} ({p.orderQty.toLocaleString()} pcs, SMV {p.smv})
+                      {drawerScopedOrders.length === 0 ? (
+                        <option value="">
+                          {drawerOrderScope === 'UNASSIGNED'
+                            ? 'No unassigned orders pending'
+                            : 'No allocated orders available'}
                         </option>
-                      ))}
+                      ) : (
+                        drawerScopedOrders.map(p => (
+                          <option key={p.id} value={p.id}>
+                            {p.lineId ? `[Line ${lines.find(l => l.id === p.lineId)?.lineNo}] ` : '[Unassigned] '}
+                            ERP {p.erpNos?.join('/') || p.poNumber} · {p.buyer} · {p.item || p.category} ({p.orderQty.toLocaleString()} pcs, SMV {p.smv})
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                   <div>
@@ -648,7 +861,7 @@ export const LineAllocationWorkspace: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                   <div>
                     <label className="block font-semibold mb-1 text-[var(--color-text-muted)]">Operators</label>
                     <input
@@ -692,25 +905,24 @@ export const LineAllocationWorkspace: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1 text-[var(--color-text-muted)]">Start Date (PSD)</label>
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={e => setStartDate(e.target.value)}
-                      className="w-full px-2.5 py-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1 text-[var(--color-text-muted)]">Ramp Profile</label>
-                    <select
-                      value={rampProfileId}
-                      onChange={e => setRampProfileId(e.target.value)}
-                      className="w-full px-2 py-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)]"
-                    >
-                      {rampProfiles.map(r => (
-                        <option key={r.id} value={r.id}>{r.name}</option>
-                      ))}
-                    </select>
+                    <label className="block font-semibold mb-1 text-[var(--color-text-muted)]">
+                      {drawerPlanningMode === 'BACKWARD' ? 'Ex-factory Date' : 'Start Date (PSD)'}
+                    </label>
+                    {drawerPlanningMode === 'BACKWARD' ? (
+                      <input
+                        type="date"
+                        value={drawerExFactoryDate}
+                        onChange={e => setDrawerExFactoryDate(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[var(--color-bg)] border border-indigo-500/50"
+                      />
+                    ) : (
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={e => setStartDate(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)]"
+                      />
+                    )}
                   </div>
                 </div>
 

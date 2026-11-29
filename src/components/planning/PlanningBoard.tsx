@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   TimeScale,
@@ -34,10 +34,21 @@ import { SplitModal } from './SplitModal';
 import { ProposalModal } from './ProposalModal';
 import { KpiDrillDownModal } from './KpiDrillDownModal';
 import { ProcessTimelineModal } from './ProcessTimelineModal';
+import { ProductionTrackingPanel } from './ProductionTrackingPanel';
+import {
+  OrderProductionSnapshot,
+  computeOrderProductionSnapshot
+} from '../../utils/productionTracking';
 
 type BoardProcessFilter = 'SEW' | 'FAB' | 'CUT' | 'PRINT' | 'EMB' | 'FIN' | 'ALL';
 
-const TODAY_STR = '2026-11-11';
+function getLiveCalendarTodayStr(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 const MONTH_NAMES_FULL = [
   'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
@@ -103,8 +114,16 @@ function getProcessKeysForFilter(filter: BoardProcessFilter): ProcessKey[] {
 export const PlanningBoard: React.FC = () => {
   const {
     plans,
+    factories,
+    units,
     lines,
     buyers,
+    styles,
+    operationBulletins,
+    productionCompletionCriteria,
+    updateProductionCompletionCriteria,
+    openOperationBulletinForStyle,
+    recordStageProduction,
     conflicts,
     exceptions,
     dailyPlansByCard,
@@ -122,11 +141,22 @@ export const PlanningBoard: React.FC = () => {
   } = useApp();
 
   const isAdmin = accessRole === 'Admin';
+  const canRecordProduction = accessRole === 'Admin' || accessRole === 'Data Recorder';
 
   // Time Scales & Zoom (default 92px to match design)
   const [timeScale, setTimeScale] = useState<TimeScale>('weekly');
   const [dayPx, setDayPx] = useState<number>(92);
   const [trackView, setTrackView] = useState<'multiple' | 'single'>('multiple');
+
+  // Dynamic Today synced to live system calendar (auto-updates across midnight)
+  const [todayStr, setTodayStr] = useState<string>(() => getLiveCalendarTodayStr());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const current = getLiveCalendarTodayStr();
+      setTodayStr(prev => (prev !== current ? current : prev));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Date Range Filter (defaults timeline to Nov 01 -> Dec 05 so Nov-26 plans & upstream FRP show clearly)
   const [fromDate, setFromDate] = useState<string>('');
@@ -134,10 +164,17 @@ export const PlanningBoard: React.FC = () => {
 
   // Collapsible Filter Bar
   const [showFilters, setShowFilters] = useState<boolean>(true);
+  const [selectedUnitFilter, setSelectedUnitFilter] = useState<string>('all');
+  const [selectedSectionFilter, setSelectedSectionFilter] = useState<string>('all');
   const [selectedLineFilter, setSelectedLineFilter] = useState<string>('all');
   const [runStatusFilter, setRunStatusFilter] = useState<string>('all');
   const [presentStatusFilter, setPresentStatusFilter] = useState<string>('all');
   const [buyerFilter, setBuyerFilter] = useState<string>('all');
+  const [styleFilter, setStyleFilter] = useState<string>('all');
+  const [obFilter, setObFilter] = useState<'all' | 'available' | 'pending'>('all');
+  const [cuttingStatusFilter, setCuttingStatusFilter] = useState<string>('all');
+  const [sewingStatusFilter, setSewingStatusFilter] = useState<string>('all');
+  const [boardViewMode, setBoardViewMode] = useState<'active' | 'completed' | 'all'>('active');
   const [processFilter, setProcessFilter] = useState<BoardProcessFilter>('SEW');
   const [colorMode, setColorMode] = useState<CardColorMode>('style_buyer_change');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -203,10 +240,17 @@ export const PlanningBoard: React.FC = () => {
     setTrackView('multiple');
     setFromDate('');
     setToDate('');
+    setSelectedUnitFilter('all');
+    setSelectedSectionFilter('all');
     setSelectedLineFilter('all');
     setRunStatusFilter('all');
     setPresentStatusFilter('all');
     setBuyerFilter('all');
+    setStyleFilter('all');
+    setObFilter('all');
+    setCuttingStatusFilter('all');
+    setSewingStatusFilter('all');
+    setBoardViewMode('active');
     setProcessFilter('SEW');
     setColorMode('style_buyer_change');
     setSearchQuery('');
@@ -219,11 +263,26 @@ export const PlanningBoard: React.FC = () => {
     else setDayPx(130);
   };
 
+  const pendingScrollToTodayRef = useRef<boolean>(false);
+
   const handleSetToday = () => {
-    setFromDate('');
-    setToDate('');
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({ left: 0, behavior: 'smooth' });
+    const liveToday = getLiveCalendarTodayStr();
+    setTodayStr(liveToday);
+    const inDefaultRange = liveToday >= '2026-11-01' && liveToday <= '2026-12-05';
+    if (inDefaultRange) {
+      if (fromDate === '' && toDate === '' && scrollContainerRef.current) {
+        const idx = timelineDays.findIndex(d => d.dateStr >= liveToday);
+        const targetLeft = idx >= 0 ? Math.max(0, idx * dayPx - 180) : 0;
+        scrollContainerRef.current.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      } else {
+        pendingScrollToTodayRef.current = true;
+        setFromDate('');
+        setToDate('');
+      }
+    } else {
+      pendingScrollToTodayRef.current = true;
+      setFromDate(addCalendarDays(liveToday, -7));
+      setToDate(addCalendarDays(liveToday, 30));
     }
   };
 
@@ -243,17 +302,119 @@ export const PlanningBoard: React.FC = () => {
     [plans]
   );
 
+  // Lookup maps & cascading Unit -> Section -> Line options
+  const factoryMap = useMemo(
+    () => new Map(factories.map(f => [f.id, f])),
+    [factories]
+  );
+
+  const filterableUnits = useMemo(
+    () =>
+      factories.filter(
+        f => !f.isBulkCapacityOnly || lines.some(l => (l.factoryId || l.plantId) === f.id)
+      ),
+    [factories, lines]
+  );
+
+  const availableSections = useMemo(() => {
+    const scoped = units.filter(
+      u => selectedUnitFilter === 'all' || u.factoryId === selectedUnitFilter
+    );
+    return scoped.filter(u =>
+      lines.some(
+        l =>
+          (l.unitId || l.floorId) === u.id &&
+          (selectedUnitFilter === 'all' || (l.factoryId || l.plantId) === selectedUnitFilter)
+      )
+    );
+  }, [units, lines, selectedUnitFilter]);
+
+  const availableLinesForSelect = useMemo(() => {
+    return lines.filter(l => {
+      if (selectedUnitFilter !== 'all' && (l.factoryId || l.plantId) !== selectedUnitFilter) {
+        return false;
+      }
+      if (selectedSectionFilter !== 'all' && (l.unitId || l.floorId) !== selectedSectionFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [lines, selectedUnitFilter, selectedSectionFilter]);
+
   // Filtered Lines & Cards
   const filteredLines = useMemo(() => {
-    if (selectedLineFilter === 'all') return lines;
-    return lines.filter(l => l.id === selectedLineFilter);
-  }, [lines, selectedLineFilter]);
+    if (selectedLineFilter === 'all') return availableLinesForSelect;
+    return availableLinesForSelect.filter(l => l.id === selectedLineFilter);
+  }, [availableLinesForSelect, selectedLineFilter]);
 
-  const filteredPlans = useMemo(() => {
-    return allocatedPlans.filter(p => {
-      if (runStatusFilter !== 'all' && p.runStatus !== runStatusFilter) return false;
-      if (presentStatusFilter !== 'all' && p.presentStatus !== presentStatusFilter) return false;
-      if (buyerFilter !== 'all' && p.buyer !== buyerFilter) return false;
+  const filteredLineIdSet = useMemo(
+    () => new Set(filteredLines.map(l => l.id)),
+    [filteredLines]
+  );
+
+  const lineMapById = useMemo(
+    () => new Map(lines.map(l => [l.id, l])),
+    [lines]
+  );
+
+  // Unique styles across allocated orders for Style filter dropdown
+  const availableStylesForFilter = useMemo(() => {
+    const set = new Set<string>();
+    allocatedPlans.forEach(p => {
+      if (p.style?.trim()) set.add(p.style.trim());
+    });
+    return Array.from(set).sort();
+  }, [allocatedPlans]);
+
+  // Real-Time OB & Production Lifecycle Snapshots for every allocated order
+  const orderSnapshotsById = useMemo(() => {
+    const map = new Map<string, OrderProductionSnapshot>();
+    allocatedPlans.forEach(card => {
+      const snap = computeOrderProductionSnapshot({
+        card,
+        line: lineMapById.get(card.lineId) || null,
+        processPlans: dailyPlansByCard[card.id],
+        bulletins: operationBulletins,
+        styles,
+        criteria: productionCompletionCriteria,
+        todayStr
+      });
+      map.set(card.id, snap);
+    });
+    return map;
+  }, [
+    allocatedPlans,
+    lineMapById,
+    dailyPlansByCard,
+    operationBulletins,
+    styles,
+    productionCompletionCriteria,
+    todayStr
+  ]);
+
+  // Base filtered snapshots (applies Unit/Section/Line, Buyer, Style, OB, Cutting, Sewing, Status, Search — before Active vs Completed split)
+  const scopedSnapshots = useMemo(() => {
+    const hasLineScopeFilter =
+      selectedUnitFilter !== 'all' ||
+      selectedSectionFilter !== 'all' ||
+      selectedLineFilter !== 'all';
+
+    const list: OrderProductionSnapshot[] = [];
+    allocatedPlans.forEach(p => {
+      if (hasLineScopeFilter && !filteredLineIdSet.has(p.lineId)) return;
+      if (runStatusFilter !== 'all' && p.runStatus !== runStatusFilter) return;
+      if (presentStatusFilter !== 'all' && p.presentStatus !== presentStatusFilter) return;
+      if (buyerFilter !== 'all' && p.buyer !== buyerFilter) return;
+      if (styleFilter !== 'all' && p.style.trim() !== styleFilter) return;
+
+      const snap = orderSnapshotsById.get(p.id);
+      if (!snap) return;
+
+      if (obFilter === 'available' && !snap.ob.available) return;
+      if (obFilter === 'pending' && snap.ob.available) return;
+      if (cuttingStatusFilter !== 'all' && snap.cutting.status !== cuttingStatusFilter) return;
+      if (sewingStatusFilter !== 'all' && snap.sewing.status !== sewingStatusFilter) return;
+
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchPo = p.poNumber.toLowerCase().includes(q);
@@ -262,11 +423,49 @@ export const PlanningBoard: React.FC = () => {
         const matchBuyer = p.buyer.toLowerCase().includes(q);
         const matchColor = p.color.toLowerCase().includes(q);
         const matchItem = (p.item || p.category || '').toLowerCase().includes(q);
-        if (!matchPo && !matchErp && !matchStyle && !matchBuyer && !matchColor && !matchItem) return false;
+        if (!matchPo && !matchErp && !matchStyle && !matchBuyer && !matchColor && !matchItem) return;
       }
-      return true;
+
+      list.push(snap);
     });
-  }, [allocatedPlans, runStatusFilter, presentStatusFilter, buyerFilter, searchQuery]);
+    return list;
+  }, [
+    allocatedPlans,
+    selectedUnitFilter,
+    selectedSectionFilter,
+    selectedLineFilter,
+    filteredLineIdSet,
+    runStatusFilter,
+    presentStatusFilter,
+    buyerFilter,
+    styleFilter,
+    obFilter,
+    cuttingStatusFilter,
+    sewingStatusFilter,
+    orderSnapshotsById,
+    searchQuery
+  ]);
+
+  const activeOrderSnapshots = useMemo(
+    () => scopedSnapshots.filter(s => !s.isProductionCompleted),
+    [scopedSnapshots]
+  );
+
+  const completedOrderSnapshots = useMemo(
+    () => scopedSnapshots.filter(s => s.isProductionCompleted),
+    [scopedSnapshots]
+  );
+
+  // Active Planning Board removes Production Completed orders by default (kept safely in Completed History)
+  const filteredPlans = useMemo(() => {
+    if (boardViewMode === 'completed') {
+      return completedOrderSnapshots.map(s => s.card);
+    }
+    if (boardViewMode === 'all') {
+      return scopedSnapshots.map(s => s.card);
+    }
+    return activeOrderSnapshots.map(s => s.card);
+  }, [boardViewMode, activeOrderSnapshots, completedOrderSnapshots, scopedSnapshots]);
 
   // Generate Working Days Columns for the Gantt Board using UTC-safe helpers
   const timelineDays = useMemo(() => {
@@ -297,14 +496,24 @@ export const PlanningBoard: React.FC = () => {
           dayOfWeek: WEEKDAY_NAMES_SHORT[dow] || '',
           monthKey: `${y}-${String(m).padStart(2, '0')}`,
           monthLabel: `${MONTH_NAMES_FULL[m - 1] || ''} ${y}`,
-          isToday: cursor === TODAY_STR,
+          isToday: cursor === todayStr,
           isSaturday: dow === 6
         });
       }
       cursor = addCalendarDays(cursor, 1);
     }
     return dayList;
-  }, [fromDate, toDate, calendarContext]);
+  }, [fromDate, toDate, calendarContext, todayStr]);
+
+  useEffect(() => {
+    if (!pendingScrollToTodayRef.current) return;
+    pendingScrollToTodayRef.current = false;
+    if (scrollContainerRef.current) {
+      const idx = timelineDays.findIndex(d => d.dateStr >= todayStr);
+      const targetLeft = idx >= 0 ? Math.max(0, idx * dayPx - 180) : 0;
+      scrollContainerRef.current.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    }
+  }, [timelineDays, dayPx, todayStr]);
 
   // Group timeline working days into contiguous Month & Year header bands
   const timelineMonths = useMemo(() => {
@@ -333,13 +542,13 @@ export const PlanningBoard: React.FC = () => {
         days.push({
           dateStr: cursor,
           shortLabel: formatShortDateUtc(cursor),
-          isToday: cursor === TODAY_STR
+          isToday: cursor === todayStr
         });
       }
       cursor = addCalendarDays(cursor, 1);
     }
     return days;
-  }, [calendarContext]);
+  }, [calendarContext, todayStr]);
 
   // Helper: get displayed start/end dates for a card based on the active Process dropdown
   const getProcessRange = (card: PlanCard): { startDate: string; endDate: string; totalQty: number; workingDays: number } | null => {
@@ -551,17 +760,17 @@ export const PlanningBoard: React.FC = () => {
     });
   }, [filteredPlans]);
 
-  // Next 3 working days from TODAY_STR for Fabric Needed & Cutting Due
+  // Next 3 working days from live todayStr for Fabric Needed & Cutting Due
   const next3WorkingDates = useMemo(() => {
     const dates = new Set<string>();
-    const d0 = isWorkingDay(TODAY_STR, calendarContext)
-      ? TODAY_STR
-      : shiftWorkingDays(TODAY_STR, 1, calendarContext);
+    const d0 = isWorkingDay(todayStr, calendarContext)
+      ? todayStr
+      : shiftWorkingDays(todayStr, 1, calendarContext);
     dates.add(d0);
     dates.add(shiftWorkingDays(d0, 1, calendarContext));
     dates.add(shiftWorkingDays(d0, 2, calendarContext));
     return dates;
-  }, [calendarContext]);
+  }, [calendarContext, todayStr]);
 
   const fabricNeeded3d = useMemo(() => {
     let pcs = 0;
@@ -709,12 +918,48 @@ export const PlanningBoard: React.FC = () => {
                 />
 
                 <select
+                  value={selectedUnitFilter}
+                  onChange={e => {
+                    setSelectedUnitFilter(e.target.value);
+                    setSelectedSectionFilter('all');
+                    setSelectedLineFilter('all');
+                  }}
+                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
+                >
+                  <option value="all">Unit: all units</option>
+                  {filterableUnits.map(f => (
+                    <option key={f.id} value={f.id}>
+                      Unit: {f.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={selectedSectionFilter}
+                  onChange={e => {
+                    setSelectedSectionFilter(e.target.value);
+                    setSelectedLineFilter('all');
+                  }}
+                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
+                >
+                  <option value="all">Section: all sections</option>
+                  {availableSections.map(u => {
+                    const facName = factoryMap.get(u.factoryId)?.name;
+                    return (
+                      <option key={u.id} value={u.id}>
+                        Section: {selectedUnitFilter === 'all' && facName ? `${facName} · ${u.name}` : u.name}
+                      </option>
+                    );
+                  })}
+                </select>
+
+                <select
                   value={selectedLineFilter}
                   onChange={e => setSelectedLineFilter(e.target.value)}
                   className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
                 >
                   <option value="all">Line: all lines</option>
-                  {lines.map(l => (
+                  {availableLinesForSelect.map(l => (
                     <option key={l.id} value={l.id}>Line: {l.lineNo}</option>
                   ))}
                 </select>
@@ -766,6 +1011,61 @@ export const PlanningBoard: React.FC = () => {
                   {buyers.map(b => (
                     <option key={b.id} value={b.name}>Buyer: {b.code}</option>
                   ))}
+                </select>
+
+                <select
+                  value={styleFilter}
+                  onChange={e => setStyleFilter(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
+                >
+                  <option value="all">Style: all</option>
+                  {availableStylesForFilter.map(st => (
+                    <option key={st} value={st}>Style: {st}</option>
+                  ))}
+                </select>
+
+                <select
+                  value={obFilter}
+                  onChange={e => setObFilter(e.target.value as 'all' | 'available' | 'pending')}
+                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-emerald-500/40 text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
+                >
+                  <option value="all">OB: all</option>
+                  <option value="available">OB: Available</option>
+                  <option value="pending">OB: Pending</option>
+                </select>
+
+                <select
+                  value={cuttingStatusFilter}
+                  onChange={e => setCuttingStatusFilter(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
+                >
+                  <option value="all">Cutting: all</option>
+                  <option value="Not Started">Cutting: Not Started</option>
+                  <option value="In Progress">Cutting: In Progress</option>
+                  <option value="Partially Completed">Cutting: Partially Completed</option>
+                  <option value="Completed">Cutting: Completed</option>
+                </select>
+
+                <select
+                  value={sewingStatusFilter}
+                  onChange={e => setSewingStatusFilter(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
+                >
+                  <option value="all">Sewing: all</option>
+                  <option value="Not Started">Sewing: Not Started</option>
+                  <option value="In Progress">Sewing: In Progress</option>
+                  <option value="Partially Completed">Sewing: Partially Completed</option>
+                  <option value="Completed">Sewing: Completed</option>
+                </select>
+
+                <select
+                  value={boardViewMode}
+                  onChange={e => setBoardViewMode(e.target.value as 'active' | 'completed' | 'all')}
+                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-indigo-500/40 text-[var(--color-text)] text-[11px] font-semibold shrink-0 cursor-pointer"
+                >
+                  <option value="active">Orders: Active ({activeOrderSnapshots.length})</option>
+                  <option value="completed">Orders: Completed ({completedOrderSnapshots.length})</option>
+                  <option value="all">Orders: All ({scopedSnapshots.length})</option>
                 </select>
 
                 <select
@@ -925,36 +1225,30 @@ export const PlanningBoard: React.FC = () => {
           <div className="inline-block min-w-full">
             {/* Timeline Sticky Header */}
             <div className="flex sticky top-0 z-30 border-b border-[var(--color-border)]">
-              <div className="w-[240px] shrink-0 sticky left-0 z-40 bg-white text-slate-900 border-r border-slate-300 dark:border-slate-700 px-3 py-2 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                      <span className="text-[11px] font-extrabold tracking-wide uppercase text-slate-900">
-                        SEWING LINES
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-600 font-mono">
-                      {lines.length} lines
+              <div className="w-[240px] shrink-0 sticky left-0 z-40 bg-white text-slate-900 border-r border-slate-300 dark:border-slate-700 px-2.5 py-1 flex flex-col justify-center gap-1">
+                <div className="flex items-center justify-between gap-1 leading-none">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span className="text-[10px] font-extrabold tracking-wide uppercase text-slate-900 truncate">
+                      SEWING LINES
                     </span>
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 flex items-center justify-between">
-                    <span>{trackView === 'multiple' ? 'Parallel tracks' : 'Single track'}</span>
-                    <span className="font-semibold text-sky-700">{PROCESS_FILTER_LABELS[processFilter]}</span>
-                  </div>
+                  <span className="text-[9px] font-semibold text-sky-700 truncate">
+                    {PROCESS_FILTER_LABELS[processFilter]}
+                  </span>
                 </div>
 
                 <button
                   onClick={() => setActiveTab('allocation')}
-                  className="mt-1.5 w-full bg-[#080d17] hover:bg-slate-800 text-white rounded-lg px-2.5 py-1.5 text-[11px] font-semibold flex items-center justify-between transition-colors cursor-pointer"
+                  className="w-full bg-[#080d17] hover:bg-slate-800 text-white rounded-md px-2 py-0.5 text-[10px] font-semibold flex items-center justify-between transition-colors cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5">
-                    <span className="w-4 h-4 rounded bg-blue-500 flex items-center justify-center shadow-2xs">
-                      <LayoutGrid className="w-2.5 h-2.5 text-white" />
+                    <span className="w-3.5 h-3.5 rounded bg-blue-500 flex items-center justify-center shadow-2xs">
+                      <LayoutGrid className="w-2 h-2 text-white" />
                     </span>
                     <span>Line Allocation</span>
                   </span>
-                  <span className="text-[10px] bg-[#162032] border border-slate-700/80 px-2 py-0.5 rounded-full font-mono text-slate-200">
+                  <span className="text-[9px] bg-[#162032] border border-slate-700/80 px-1.5 py-0 rounded-full font-mono text-slate-200 leading-tight">
                     {lines.length} Lines
                   </span>
                 </button>
@@ -962,12 +1256,12 @@ export const PlanningBoard: React.FC = () => {
 
               <div className="flex flex-col">
                 {/* Top Month Header Band */}
-                <div className="flex bg-[#f1f5f9] border-b border-slate-300 dark:border-slate-700 h-[30px]">
+                <div className="flex bg-[#f1f5f9] border-b border-slate-300 dark:border-slate-700 h-[20px]">
                   {timelineMonths.map(month => (
                     <div
                       key={month.key}
                       style={{ width: `${month.count * dayPx}px` }}
-                      className="shrink-0 px-3 flex items-center border-r border-slate-300 text-[11px] font-extrabold tracking-wider uppercase text-slate-900 whitespace-nowrap overflow-hidden"
+                      className="shrink-0 px-2 flex items-center border-r border-slate-300 text-[10px] font-extrabold tracking-wider uppercase text-slate-900 whitespace-nowrap overflow-hidden leading-none"
                     >
                       {month.label}
                     </div>
@@ -980,7 +1274,7 @@ export const PlanningBoard: React.FC = () => {
                     <div
                       key={day.dateStr}
                       style={{ width: `${dayPx}px` }}
-                      className={`shrink-0 py-1.5 px-1 text-center border-r border-[var(--color-border)] flex flex-col items-center justify-center relative ${
+                      className={`shrink-0 py-0.5 px-0.5 text-center border-r border-[var(--color-border)] flex flex-col items-center justify-center relative ${
                         day.isToday
                           ? 'bg-rose-500/15 dark:bg-[#23121a] text-rose-600 dark:text-rose-400'
                           : day.isSaturday
@@ -989,14 +1283,14 @@ export const PlanningBoard: React.FC = () => {
                       }`}
                     >
                       {day.isToday && (
-                        <span className="bg-rose-500 text-white text-[9px] font-extrabold uppercase px-2 py-0.2 rounded-full mb-0.5 tracking-wider">
+                        <span className="bg-rose-500 text-white text-[8px] font-extrabold uppercase px-1.5 py-[1px] rounded-full leading-none tracking-wider">
                           TODAY
                         </span>
                       )}
-                      <div className={`text-xs font-bold font-mono leading-tight ${day.isToday ? 'text-rose-500 dark:text-white' : ''}`}>
+                      <div className={`text-[11px] font-bold font-mono leading-tight ${day.isToday ? 'text-rose-500 dark:text-white' : ''}`}>
                         {day.dayNum}
                       </div>
-                      <div className={`text-[10px] leading-tight ${
+                      <div className={`text-[9px] leading-none ${
                         day.isToday
                           ? 'text-rose-400 font-semibold'
                           : day.isSaturday
@@ -1261,6 +1555,38 @@ export const PlanningBoard: React.FC = () => {
                                 <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${getRouteBadgeClass(card.route)}`}>
                                   {routeLabel}
                                 </span>
+                                {(() => {
+                                  const snap = orderSnapshotsById.get(card.id);
+                                  const obAvail = Boolean(snap?.ob.available);
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={e => {
+                                        e.stopPropagation();
+                                        setHoveredCardInfo(null);
+                                        openOperationBulletinForStyle(card.style, {
+                                          bulletinId: snap?.ob.bulletinId,
+                                          styleId: snap?.styleId,
+                                          buyer: card.buyer,
+                                          orderQty: card.orderQty,
+                                          productType: card.item || card.category
+                                        });
+                                      }}
+                                      title={
+                                        obAvail
+                                          ? `OB Available (Rev ${snap?.ob.revision}) — Click to view Operation Bulletin`
+                                          : `OB Pending for Style ${card.style} — Click to create Operation Bulletin`
+                                      }
+                                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 cursor-pointer transition-colors ${
+                                        obAvail
+                                          ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200 hover:bg-emerald-500/40'
+                                          : 'bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/35'
+                                      }`}
+                                    >
+                                      {obAvail ? 'OB Available' : 'OB Pending'}
+                                    </button>
+                                  );
+                                })()}
                                 {isManual && (
                                   <span
                                     title="Contains manual planner override(s)"
@@ -1408,12 +1734,67 @@ export const PlanningBoard: React.FC = () => {
                 {formatFullDateUtc(hoveredCardInfo.card.shipDate || hoveredCardInfo.card.updatedEtd || hoveredCardInfo.card.etd)}
               </span>
             </div>
+            {(() => {
+              const snap = orderSnapshotsById.get(hoveredCardInfo.card.id);
+              if (!snap) return null;
+              return (
+                <div className="pt-1.5 mt-1.5 border-t border-slate-800 space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Operation Bulletin:</span>
+                    <span className={`font-bold ${snap.ob.available ? 'text-emerald-400' : 'text-amber-400'}`}>
+                      {snap.ob.label}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Cutting Progress:</span>
+                    <span className="font-mono font-bold text-sky-300">
+                      {snap.cutting.actualQty.toLocaleString()}/{snap.cutting.planQty.toLocaleString()} ({snap.cutting.achievementPct.toFixed(0)}%)
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Sewing Progress:</span>
+                    <span className="font-mono font-bold text-blue-300">
+                      {snap.sewing.actualQty.toLocaleString()}/{snap.sewing.planQty.toLocaleString()} ({snap.sewing.achievementPct.toFixed(0)}%)
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Production Stage:</span>
+                    <span className="font-bold text-white">{snap.overallStatus}</span>
+                  </div>
+                </div>
+              );
+            })()}
             <div className="pt-1.5 mt-1.5 border-t border-slate-800 text-[10px] text-sky-300 font-medium">
               Click card to open 8-row FRP Process Timeline
             </div>
           </div>
         </div>
       )}
+
+      {/* 2B. Integrated Operation Bulletin & Real-Time Production Status Monitor + Completed History */}
+      <ProductionTrackingPanel
+        activeSnapshots={activeOrderSnapshots}
+        completedSnapshots={completedOrderSnapshots}
+        allScopeSnapshots={scopedSnapshots}
+        boardViewMode={boardViewMode}
+        onChangeBoardViewMode={setBoardViewMode}
+        completionCriteria={productionCompletionCriteria}
+        onUpdateCompletionCriteria={updateProductionCompletionCriteria}
+        canRecordProduction={canRecordProduction}
+        canConfigureCriteria={isAdmin}
+        todayStr={todayStr}
+        onOpenBulletin={snap =>
+          openOperationBulletinForStyle(snap.card.style, {
+            bulletinId: snap.ob.bulletinId,
+            styleId: snap.styleId,
+            buyer: snap.card.buyer,
+            orderQty: snap.card.orderQty,
+            productType: snap.card.item || snap.card.category
+          })
+        }
+        onOpenFrpTimeline={card => setTimelineCard(card)}
+        onRecordStageProduction={recordStageProduction}
+      />
 
       {/* 3. Lower Dashboard Section */}
       <div className="flex flex-col gap-3 pt-1 pb-6">

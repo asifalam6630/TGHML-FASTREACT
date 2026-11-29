@@ -3,12 +3,14 @@
  */
 
 export type UserRole = 'Lead Planner' | 'Merchandiser' | 'Factory Manager' | 'IE Engineer';
-export type AccessRole = 'Admin' | 'Data Recorder' | 'Management';
+export type AccessRole = 'Admin' | 'Management' | 'User' | 'Data Recorder';
 
 export type ThemeMode = 'light' | 'dark' | 'navy' | 'emerald' | 'charcoal' | 'amber' | 'system';
 
 export type ModuleTab =
   | 'planning'
+  | 'engine'
+  | 'ie_cad'
   | 'orders'
   | 'import'
   | 'allocation'
@@ -133,6 +135,24 @@ export interface PlanCard {
   processStartOverrides?: Partial<Record<ProcessKey, ProcessStartOverride>>;
   /** Recorded daily actuals keyed by `${process}:${YYYY-MM-DD}` */
   actuals?: Record<string, number>;
+
+  // Forward & Backward Production Planning Engine extensions (backward-compatible)
+  planningMode?: PlanningMode;
+  feasibilityStatus?: PlanFeasibilityStatus;
+  requiredWorkingDays?: number;
+  fabricReadyDate?: string; // YYYY-MM-DD
+  fabricInspected?: boolean;
+  cuttingDailyCapacity?: number;
+  tnaMilestones?: TNAMilestone[];
+  revisions?: PlanRevision[];
+  // Operation Bulletin & Real-Time Production Lifecycle Integration (backward-compatible)
+  styleId?: string;
+  operationBulletinId?: string;
+  productionStage?: OverallProductionStatus;
+  productionCompletedAt?: string;
+  productionHistory?: ProductionTransaction[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Factory {
@@ -241,6 +261,22 @@ export interface Style {
   targetEfficiency: number;
   machineBreakdown: MachineBreakdown;
   learningCurve: string;
+  route?: ProcessRoute;
+  color?: string;
+  fob?: number;
+  cmPerPc?: number;
+  sourcePo?: string;
+  syncedFromOrder?: boolean;
+  // Unified IE & CAD Operation Bulletin fields
+  unit?: string;
+  chassisId?: string;
+  layoutBy?: string;
+  size?: string;
+  estimatedQty?: number;
+  costingBasis?: string;
+  imageDataUrl?: string;
+  bulletinStatus?: 'Draft' | 'Approved' | 'Locked';
+  syncedFromIE?: boolean;
 }
 
 export interface Category {
@@ -269,6 +305,7 @@ export interface CalendarDay {
   isHoliday: boolean;
   holidayName?: string;
   isFridayWorkingOverride?: boolean;
+  efficiencyOverride?: number;
 }
 
 export interface HolidayEntry {
@@ -423,3 +460,224 @@ export interface AutoResolveProposal {
   newPlans: PlanCard[];
   summary: string;
 }
+
+// ============================================================================
+// Forward & Backward Production Planning Engine Models (FastReactPlan-inspired)
+// ============================================================================
+
+export type PlanningMode = 'FORWARD' | 'BACKWARD';
+
+export type PlanFeasibilityStatus = 'DRAFT' | 'FEASIBLE' | 'AT_RISK' | 'OVERLOADED';
+
+export interface ProductionPlan {
+  id: string;
+  orderNo: string;
+  buyer: string;
+  styleNo: string;
+  productCategory: string;
+
+  orderQty: number;
+  smv: number;
+
+  lineId: string;
+  manpower: number;
+  workingHours: number;
+  plannedEfficiency: number;
+
+  planningMode: PlanningMode;
+
+  plannedSewingStartDate: string | null;
+  plannedSewingEndDate: string | null;
+  plannedExFactoryDate: string | null;
+
+  dailyCapacity: number;
+  requiredWorkingDays: number;
+
+  status: PlanFeasibilityStatus;
+
+  createdAt: string;
+  updatedAt: string;
+
+  // Optional process routing & material readiness fields
+  route?: ProcessRoute;
+  fabricReadyDate?: string | null;
+  fabricInspected?: boolean;
+  cuttingDailyCapacity?: number;
+  existingMilestones?: TNAMilestone[];
+}
+
+export interface FactoryCalendar {
+  date: string; // YYYY-MM-DD (Asia/Dhaka)
+  isWorkingDay: boolean;
+  workingHours: number;
+  efficiencyOverride?: number;
+  overtimeHours?: number;
+  holidayName?: string;
+}
+
+export type TNAMilestoneStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'DELAYED';
+
+export interface TNAMilestone {
+  id: string;
+  orderNo: string;
+  activity: string;
+  plannedStartDate: string | null;
+  plannedEndDate: string | null;
+  actualStartDate: string | null;
+  actualEndDate: string | null;
+  responsibleDepartment: string;
+  status: TNAMilestoneStatus;
+  varianceDays: number;
+  dependsOn?: string[];
+  isOptional?: boolean;
+  isActive?: boolean;
+}
+
+export interface TNALeadTimeConfig {
+  finishingDays: number;
+  finalInspectionDays: number;
+  packingDays: number;
+  dispatchLeadDays: number;
+  cuttingBufferDays: number;
+  printingLeadDays: number;
+  embroideryLeadDays: number;
+  fabricInspectionDays: number;
+  fabricInhouseBeforeCutDays: number;
+  yarnReadinessBeforeFabricDays: number;
+  fabricBookingBeforeYarnDays: number;
+  ppMeetingBeforeCutDays: number;
+  orderConfirmBeforeBookingDays: number;
+}
+
+export interface DailyCuttingOutput {
+  date: string;
+  cuttingQty: number;
+  cumulativeCuttingQty: number;
+  sewingInputQty: number;
+  cumulativeSewingQty: number;
+  wipBalance: number;
+}
+
+export interface CuttingPlan {
+  orderNo: string;
+  cuttingStartDate: string;
+  cuttingEndDate: string;
+  dailyCuttingCapacity: number;
+  totalCuttingQty: number;
+  requiredCuttingDays: number;
+  fabricReadyDate?: string | null;
+  fabricInspected?: boolean;
+  materialShortageAlert?: string | null;
+  capacityShortageAlert?: string | null;
+  dailySchedule: DailyCuttingOutput[];
+}
+
+export interface LineLoading {
+  lineId: string;
+  lineNo?: string;
+  date: string;
+  allocatedOrder: string[];
+  availableManpower: number;
+  requiredManpower?: number;
+  plannedCapacity: number; // pcs or SMV-equivalent pcs
+  plannedOutput: number;
+  loadingPercentage: number;
+  isOverloaded?: boolean;
+  hasOverlap?: boolean;
+  manpowerShortage?: number;
+}
+
+export interface DailyProductionEntry {
+  date: string;
+  workingHours: number;
+  overtimeHours: number;
+  effectiveEfficiency: number;
+  dailyCapacity: number;
+  plannedQty: number;
+  cumulativeQty: number;
+  remainingQty: number;
+  actualQty?: number;
+}
+
+export interface ScheduleConflictAlert {
+  id: string;
+  severity: 'error' | 'warning';
+  type: 'LINE_OVERLAP' | 'LINE_OVERLOAD' | 'MANPOWER_SHORTAGE' | 'MATERIAL_RISK' | 'DELIVERY_IMPOSSIBLE' | 'CUTTING_SHORTAGE';
+  lineId?: string;
+  orderNo: string;
+  date?: string;
+  message: string;
+}
+
+export interface PlanGenerationResult {
+  planningMode: PlanningMode;
+  sewingStartDate: string | null;
+  sewingEndDate: string | null;
+  exFactoryDate: string | null;
+  projectedExFactoryDate: string | null;
+  dailyCapacity: number;
+  requiredWorkingDays: number;
+  bufferDays: number;
+  dailyProductionPlan: DailyProductionEntry[];
+  cuttingPlan: CuttingPlan | null;
+  tnaMilestones: TNAMilestone[];
+  alerts: ScheduleConflictAlert[];
+  feasibilityStatus: PlanFeasibilityStatus;
+}
+
+export interface PlanRevision {
+  version: number;
+  timestamp: string;
+  changedBy: string;
+  planningMode: PlanningMode;
+  summary: string;
+  sewingStartDate: string | null;
+  sewingEndDate: string | null;
+  exFactoryDate: string | null;
+  orderQty: number;
+  lineId: string;
+  manpower: number;
+  plannedEfficiency: number;
+  feasibilityStatus: PlanFeasibilityStatus;
+}
+
+export type ProductionStageKey = 'CUT' | 'SEW' | 'FIN';
+
+export type StageProgressStatus =
+  | 'Not Started'
+  | 'In Progress'
+  | 'Partially Completed'
+  | 'Completed';
+
+export type OverallProductionStatus =
+  | 'Order Created'
+  | 'Planning'
+  | 'Cutting In Progress'
+  | 'Sewing In Progress'
+  | 'Finishing In Progress'
+  | 'Production Completed';
+
+export interface ProductionTransaction {
+  id: string;
+  /** Deterministic key `${orderId}:${stage}:${date}` prevents duplicate daily transactions */
+  transactionKey: string;
+  orderId: string;
+  poNumber: string;
+  styleCode: string;
+  stage: ProductionStageKey;
+  date: string; // YYYY-MM-DD
+  qty: number;
+  lineId?: string;
+  recordedBy: string;
+  recordedAt: string; // ISO timestamp
+  note?: string;
+}
+
+export interface ProductionCompletionCriteria {
+  requireCuttingComplete: boolean;
+  requireSewingComplete: boolean;
+  requireFinishingComplete: boolean;
+  completionThresholdPct: number; // Default 100
+}
+
+

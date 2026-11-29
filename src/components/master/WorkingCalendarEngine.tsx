@@ -1,15 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
   Pencil,
-  Plus,
   RotateCcw,
   Search,
-  Trash2,
-  Triangle,
   X
 } from 'lucide-react';
 
@@ -90,26 +87,15 @@ export const WorkingCalendarEngine: React.FC = () => {
     calendarData,
     lines,
     holidays,
-    accessRole,
-    updateCalendarDay,
-    bulkUpdateCalendar,
-    addHoliday,
-    removeHoliday
+    updateCalendarDay
   } = useApp();
 
-  const isAdmin = accessRole === 'Admin';
-
-  // Public Holiday / Friday Working Override Quick Form state
-  const [newHolidayDate, setNewHolidayDate] = useState<string>('2026-12-16');
-  const [newHolidayName, setNewHolidayName] = useState<string>('');
-  const [newHolidayType, setNewHolidayType] = useState<'holiday' | 'friday_working'>('holiday');
-
-  // Shift Configuration Engine state
-  const [regularHours, setRegularHours] = useState<number>(8);
-  const [regularBreak, setRegularBreak] = useState<number>(1);
-  const [plannedOt, setPlannedOt] = useState<number>(2);
-  const [otBreak, setOtBreak] = useState<number>(0.5);
-  const [weeklyHoliday, setWeeklyHoliday] = useState<WeeklyHolidayOption>('friday');
+  // Default Shift Configuration values used by roster day resolution & overrides
+  const regularHours = 8;
+  const regularBreak = 1;
+  const plannedOt = 2;
+  const otBreak = 0.5;
+  const weeklyHoliday: WeeklyHolidayOption = 'friday';
 
   // Active calendar navigation state (default to November 2026 to match active planning board horizon)
   const [viewYear, setViewYear] = useState<number>(2026);
@@ -128,29 +114,8 @@ export const WorkingCalendarEngine: React.FC = () => {
   const [editRegularBreak, setEditRegularBreak] = useState<number>(1);
   const [editOtHours, setEditOtHours] = useState<number>(2);
   const [editOtBreak, setEditOtBreak] = useState<number>(0.5);
+  const [editEfficiencyOverride, setEditEfficiencyOverride] = useState<string>('');
   const [editLabel, setEditLabel] = useState<string>('');
-
-  const handleAddHolidaySubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAdmin || !newHolidayDate) return;
-    const isWorkingOverride = newHolidayType === 'friday_working';
-    const label =
-      newHolidayName.trim() ||
-      (isWorkingOverride ? 'Friday Working Override' : 'Public Holiday');
-    addHoliday({
-      dateStr: newHolidayDate,
-      name: label,
-      isWorkingOverride
-    });
-    updateCalendarDay(newHolidayDate, {
-      isHoliday: !isWorkingOverride,
-      workingHours: isWorkingOverride ? regularHours + plannedOt : 0,
-      otHours: isWorkingOverride ? plannedOt : 0,
-      shifts: isWorkingOverride ? 1 : 0,
-      holidayName: label
-    });
-    setNewHolidayName('');
-  };
 
   const activeLineCount = useMemo(
     () => lines.filter(l => l.status === 'Active').length || lines.length,
@@ -162,10 +127,16 @@ export const WorkingCalendarEngine: React.FC = () => {
     0,
     Number((regularHours - regularBreak + plannedOt - otBreak).toFixed(2))
   );
-  const netProductionMins = Math.round(netProductionHours * 60);
 
-  // Active "Today" reference aligned with the TURAG Planning Board (2026-11-11)
-  const todayRefStr = '2026-11-11';
+  // Dynamic "Today" reference synced to the live calendar date
+  const [todayRefStr, setTodayRefStr] = useState<string>(() => formatDateStr(new Date()));
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const current = formatDateStr(new Date());
+      setTodayRefStr(prev => (prev !== current ? current : prev));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const resolveDay = (date: Date, inCurrentMonth: boolean): ResolvedDay => {
     const dateStr = formatDateStr(date);
@@ -279,7 +250,7 @@ export const WorkingCalendarEngine: React.FC = () => {
       cells.push(resolveDay(d, inCurrentMonth));
     }
     return cells;
-  }, [viewYear, viewMonth, regularHours, regularBreak, plannedOt, otBreak, weeklyHoliday, manualOverrides, calendarData, holidays]);
+  }, [viewYear, viewMonth, regularHours, regularBreak, plannedOt, otBreak, weeklyHoliday, manualOverrides, calendarData, holidays, todayRefStr]);
 
   // Days strictly inside the current month
   const currentMonthDays = useMemo(
@@ -297,7 +268,7 @@ export const WorkingCalendarEngine: React.FC = () => {
       list.push(resolveDay(d, d.getMonth() === viewMonth));
     }
     return list;
-  }, [selectedWeekStart, viewMonth, regularHours, regularBreak, plannedOt, otBreak, weeklyHoliday, manualOverrides, calendarData, holidays]);
+  }, [selectedWeekStart, viewMonth, regularHours, regularBreak, plannedOt, otBreak, weeklyHoliday, manualOverrides, calendarData, holidays, todayRefStr]);
 
   // Month stats for badges
   const activeDaysCount = useMemo(
@@ -361,9 +332,11 @@ export const WorkingCalendarEngine: React.FC = () => {
   };
 
   const handleToday = () => {
-    setViewYear(2026);
-    setViewMonth(10); // November 2026
-    setSelectedWeekStart(new Date(2026, 10, 8));
+    const now = new Date();
+    setTodayRefStr(formatDateStr(now));
+    setViewYear(now.getFullYear());
+    setViewMonth(now.getMonth());
+    setSelectedWeekStart(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
   };
 
   const openDayEditor = (day: ResolvedDay) => {
@@ -373,6 +346,8 @@ export const WorkingCalendarEngine: React.FC = () => {
     setEditRegularBreak(day.isHoliday ? regularBreak : day.regularBreak);
     setEditOtHours(day.isHoliday ? plannedOt : day.otHours);
     setEditOtBreak(day.isHoliday ? otBreak : day.otBreak);
+    const storedEff = calendarData[day.dateStr]?.efficiencyOverride;
+    setEditEfficiencyOverride(storedEff !== undefined ? String(storedEff) : '');
     setEditLabel(day.label);
   };
 
@@ -394,12 +369,19 @@ export const WorkingCalendarEngine: React.FC = () => {
       [editingDateStr]: override
     }));
 
+    const parsedEff = editEfficiencyOverride.trim() !== '' ? Number(editEfficiencyOverride) : undefined;
+    const validEff = parsedEff !== undefined && Number.isFinite(parsedEff) && parsedEff > 0 && parsedEff <= 100
+      ? parsedEff
+      : undefined;
+
     updateCalendarDay(editingDateStr, {
       isHoliday: override.isHoliday,
       workingHours: override.isHoliday ? 0 : Math.max(0, override.regularHours + override.otHours),
       otHours: override.isHoliday ? 0 : override.otHours,
       shifts: override.isHoliday ? 0 : 1,
-      holidayName: override.isHoliday ? override.label : undefined
+      holidayName: override.isHoliday ? override.label : undefined,
+      isFridayWorkingOverride: !override.isHoliday && new Date(`${editingDateStr}T00:00:00Z`).getUTCDay() === 5,
+      efficiencyOverride: override.isHoliday ? undefined : validEff
     });
 
     setEditingDateStr(null);
@@ -420,32 +402,11 @@ export const WorkingCalendarEngine: React.FC = () => {
       workingHours: isWeeklyOff ? 0 : regularHours + plannedOt,
       otHours: isWeeklyOff ? 0 : plannedOt,
       shifts: isWeeklyOff ? 0 : 1,
-      holidayName: isWeeklyOff ? getWeeklyHolidayLabel(parsed.getDay()) : undefined
+      holidayName: isWeeklyOff ? getWeeklyHolidayLabel(parsed.getDay()) : undefined,
+      isFridayWorkingOverride: false,
+      efficiencyOverride: undefined
     });
     setEditingDateStr(null);
-  };
-
-  const handleSyncMonthConfigToStore = (
-    nextReg: number,
-    nextOt: number,
-    nextWeekly: WeeklyHolidayOption
-  ) => {
-    const updates = currentMonthDays
-      .filter(d => !d.isManualOverride)
-      .map(d => {
-        const isOff = isWeeklyHolidayDay(d.dayOfWeek, nextWeekly);
-        return {
-          dateStr: d.dateStr,
-          workingHours: isOff ? 0 : nextReg + nextOt,
-          shifts: isOff ? 0 : 1,
-          otHours: isOff ? 0 : nextOt,
-          isHoliday: isOff,
-          holidayName: isOff ? getWeeklyHolidayLabel(d.dayOfWeek) : undefined
-        };
-      });
-    if (updates.length > 0) {
-      bulkUpdateCalendar(updates);
-    }
   };
 
   const editPreviewNetHours = editIsHoliday
@@ -454,254 +415,7 @@ export const WorkingCalendarEngine: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {/* Top Card: Working Calendar & Shift Configuration Engine */}
-      <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-4 sm:p-5 space-y-4">
-        {/* Title & Formula Pill */}
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="text-[15px] font-bold text-[var(--color-text)] tracking-tight leading-snug">
-              Working Calendar &amp; Shift Configuration Engine
-            </h3>
-            <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-              Configure shift hours, break times, overtime allocations, and capacity calculation parameters
-            </p>
-          </div>
-
-          <div className="inline-flex items-center px-3 py-1.5 rounded-full text-[11px] font-semibold bg-sky-500/10 text-sky-600 dark:text-[#38bdf8] border border-sky-500/25">
-            Formula: Net Production Hours = Regular Hours &minus; Regular Break + OT Hours &minus; OT Break
-          </div>
-        </div>
-
-        {/* 6 Configuration Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-          {/* 1. Regular Working Hours */}
-          <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-3.5 flex flex-col justify-between gap-2">
-            <label className="text-[11px] font-medium text-[var(--color-text-muted)]">
-              Regular Working Hours
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={24}
-              step={0.5}
-              value={regularHours}
-              onChange={e => {
-                const v = Math.max(0, Number(e.target.value) || 0);
-                setRegularHours(v);
-                handleSyncMonthConfigToStore(v, plannedOt, weeklyHoliday);
-              }}
-              className="w-full px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[14px] font-bold text-sky-600 dark:text-[#38bdf8] focus:outline-none focus:border-sky-500"
-            />
-            <span className="text-[11px] text-[var(--color-text-muted)]">
-              {Math.round(regularHours * 60)} minutes
-            </span>
-          </div>
-
-          {/* 2. Regular Break Duration */}
-          <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-3.5 flex flex-col justify-between gap-2">
-            <label className="text-[11px] font-medium text-[var(--color-text-muted)]">
-              Regular Break Duration
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={6}
-              step={0.25}
-              value={regularBreak}
-              onChange={e => setRegularBreak(Math.max(0, Number(e.target.value) || 0))}
-              className="w-full px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[14px] font-bold text-amber-600 dark:text-[#f59e0b] focus:outline-none focus:border-amber-500"
-            />
-            <span className="text-[11px] text-[var(--color-text-muted)]">
-              {Math.round(regularBreak * 60)} minutes
-            </span>
-          </div>
-
-          {/* 3. Planned Overtime (OT) */}
-          <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-3.5 flex flex-col justify-between gap-2">
-            <label className="text-[11px] font-medium text-[var(--color-text-muted)]">
-              Planned Overtime (OT)
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={12}
-              step={0.5}
-              value={plannedOt}
-              onChange={e => {
-                const v = Math.max(0, Number(e.target.value) || 0);
-                setPlannedOt(v);
-                handleSyncMonthConfigToStore(regularHours, v, weeklyHoliday);
-              }}
-              className="w-full px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[14px] font-bold text-emerald-600 dark:text-[#22c58b] focus:outline-none focus:border-emerald-500"
-            />
-            <span className="text-[11px] text-[var(--color-text-muted)]">
-              {Math.round(plannedOt * 60)} minutes
-            </span>
-          </div>
-
-          {/* 4. OT Break Duration */}
-          <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-3.5 flex flex-col justify-between gap-2">
-            <label className="text-[11px] font-medium text-[var(--color-text-muted)]">
-              OT Break Duration
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={4}
-              step={0.25}
-              value={otBreak}
-              onChange={e => setOtBreak(Math.max(0, Number(e.target.value) || 0))}
-              className="w-full px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[14px] font-bold text-amber-600 dark:text-[#f59e0b] focus:outline-none focus:border-amber-500"
-            />
-            <span className="text-[11px] text-[var(--color-text-muted)]">
-              {Math.round(otBreak * 60)} minutes
-            </span>
-          </div>
-
-          {/* 5. Net Production Hours (Highlighted Emerald Card) */}
-          <div className="bg-emerald-500/[0.06] border border-emerald-500/40 rounded-xl p-3.5 flex flex-col justify-between gap-1.5">
-            <span className="text-[11px] font-medium text-[var(--color-text-muted)]">
-              Net Production Hours
-            </span>
-            <div className="text-[19px] font-extrabold text-emerald-600 dark:text-[#22c58b] leading-tight tracking-tight">
-              {formatNum(netProductionHours)} hrs
-            </div>
-            <span className="text-[11px] font-semibold text-emerald-600/85 dark:text-[#22c58b]/90">
-              {netProductionMins} net mins
-            </span>
-          </div>
-
-          {/* 6. Weekly Holiday Roster */}
-          <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-3.5 flex flex-col justify-between gap-2">
-            <label className="text-[11px] font-medium text-[var(--color-text-muted)]">
-              Weekly Holiday Roster
-            </label>
-            <select
-              value={weeklyHoliday}
-              onChange={e => {
-                const nextVal = e.target.value as WeeklyHolidayOption;
-                setWeeklyHoliday(nextVal);
-                handleSyncMonthConfigToStore(regularHours, plannedOt, nextVal);
-              }}
-              className="w-full px-2.5 py-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[12px] font-semibold text-purple-600 dark:text-[#c084fc] focus:outline-none focus:border-purple-500 cursor-pointer"
-            >
-              <option value="friday">Friday (Standard)</option>
-              <option value="saturday">Saturday</option>
-              <option value="sunday">Sunday</option>
-              <option value="fri_sat">Friday &amp; Saturday</option>
-              <option value="none">None (7-Day Active)</option>
-            </select>
-            <span className="text-[11px] text-[var(--color-text-muted)]">
-              Roster Day Off
-            </span>
-          </div>
-        </div>
-
-        {/* Finite Capacity Calculation Formulas Box */}
-        <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-3.5 space-y-2.5">
-          <div className="flex items-center gap-1.5 text-[12px] font-bold text-sky-600 dark:text-[#38bdf8]">
-            <Triangle className="w-3.5 h-3.5 fill-current" />
-            <span>Finite Capacity Calculation Formulas</span>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-            <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3.5 py-2 font-mono text-[11px] text-[var(--color-text)] overflow-x-auto whitespace-nowrap">
-              Daily Production Capacity (pcs) = Available Operators &times; Net Working Minutes &times; Planned Efficiency % &divide; SMV
-            </div>
-            <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3.5 py-2 font-mono text-[11px] text-[var(--color-text)] overflow-x-auto whitespace-nowrap">
-              Daily Available Capacity (SMV Min) = Available Operators &times; Net Working Minutes &times; Planned Efficiency %
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Middle Card: Public Holidays & Friday Working Overrides (Synced to FRP Planning Engine) */}
-      <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-[13px] font-bold text-[var(--color-text)]">
-              Public Holidays &amp; Friday Working Overrides (FRP Engine Calendar)
-            </h3>
-            <p className="text-[11px] text-[var(--color-text-muted)]">
-              Adding a public holiday or marking a Friday as working immediately recalculates sewing dates and upstream FRP offsets.
-            </p>
-          </div>
-          <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text-muted)]">
-            {holidays.length} calendar rule(s)
-          </span>
-        </div>
-
-        {isAdmin && (
-          <form onSubmit={handleAddHolidaySubmit} className="flex flex-wrap items-center gap-2 text-xs">
-            <input
-              type="date"
-              required
-              value={newHolidayDate}
-              onChange={e => setNewHolidayDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text)] font-mono"
-            />
-            <select
-              value={newHolidayType}
-              onChange={e => setNewHolidayType(e.target.value as 'holiday' | 'friday_working')}
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text)] font-semibold cursor-pointer"
-            >
-              <option value="holiday">Public / Factory Holiday (Off)</option>
-              <option value="friday_working">Friday Working Override (Active)</option>
-            </select>
-            <input
-              type="text"
-              value={newHolidayName}
-              onChange={e => setNewHolidayName(e.target.value)}
-              placeholder={newHolidayType === 'holiday' ? 'e.g. Victory Day, Eid Holiday' : 'e.g. Peak Shipment Friday Working'}
-              className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-text)]"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Calendar Rule</span>
-            </button>
-          </form>
-        )}
-
-        {holidays.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {holidays
-              .slice()
-              .sort((a, b) => a.dateStr.localeCompare(b.dateStr))
-              .map(h => (
-                <div
-                  key={h.id}
-                  className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-[11px] ${
-                    h.isWorkingOverride
-                      ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-300'
-                  }`}
-                >
-                  <span className="font-mono font-bold">{h.dateStr}</span>
-                  <span>·</span>
-                  <span className="font-semibold">{h.name}</span>
-                  <span className="text-[10px] opacity-80">
-                    ({h.isWorkingOverride ? 'Working' : 'Off'})
-                  </span>
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => removeHoliday(h.id)}
-                      title="Remove calendar rule"
-                      className="ml-1 hover:text-rose-500 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              ))}
-          </div>
-        )}
-      </div>
-
-      {/* Bottom Card: Active Factory Working Days & Shift Roster */}
+      {/* Active Factory Working Days & Shift Roster */}
       <div className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-xl overflow-hidden">
         {/* Calendar Toolbar */}
         <div className="px-4 py-3 border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-3">
@@ -1175,6 +889,20 @@ export const WorkingCalendarEngine: React.FC = () => {
                       value={editOtBreak}
                       onChange={e => setEditOtBreak(Math.max(0, Number(e.target.value) || 0))}
                       className="w-full px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] font-mono font-bold text-amber-600 dark:text-[#f59e0b]"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] mb-1">
+                      Date-Specific Efficiency Override % (Optional — leave blank for line default)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      placeholder="e.g. 55 (Training / Style Changeover Day)"
+                      value={editEfficiencyOverride}
+                      onChange={e => setEditEfficiencyOverride(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] font-mono font-bold text-indigo-500"
                     />
                   </div>
                 </div>

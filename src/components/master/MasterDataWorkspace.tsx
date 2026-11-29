@@ -1,6 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
-import { RampProfile } from '../../types';
+import { useAuth } from '../../context/AuthContext';
+import { RampProfile, Style } from '../../types';
+import { IECadStoreState } from '../../types/ieCad';
+import {
+  ieCadRepository,
+  consumePendingIEMasterSubTab,
+  setPendingIEStyleId
+} from '../../services/ieCadRepository';
+import { IEMasterDataView, MasterDataSubTab } from '../ie-cad/IEMasterDataView';
 import {
   BookOpen,
   Users,
@@ -14,14 +22,35 @@ import {
   Trash2,
   Pencil,
   Info,
-  X
+  X,
+  Factory,
+  Upload,
+  Image as ImageIcon,
+  Search,
+  Scissors,
+  Loader2
 } from 'lucide-react';
 import { WorkingCalendarEngine } from './WorkingCalendarEngine';
+import { FactoryFacilitiesWorkspace } from '../factory/FactoryFacilitiesWorkspace';
 
-type MasterTab = 'calendar' | 'offsets' | 'ramps' | 'buyers' | 'styles' | 'categories' | 'machines';
+type MasterTab =
+  | 'calendar'
+  | 'factory'
+  | 'offsets'
+  | 'ramps'
+  | 'buyers'
+  | 'styles'
+  | 'categories'
+  | 'machines'
+  | 'ie_cad';
 
-export const MasterDataWorkspace: React.FC = () => {
+interface MasterDataWorkspaceProps {
+  initialTab?: MasterTab;
+}
+
+export const MasterDataWorkspace: React.FC<MasterDataWorkspaceProps> = ({ initialTab = 'calendar' }) => {
   const {
+    factories,
     buyers,
     styles,
     categories,
@@ -30,16 +59,94 @@ export const MasterDataWorkspace: React.FC = () => {
     prtEmbMode,
     rampProfiles,
     accessRole,
+    setActiveTab: setAppModuleTab,
     addBuyer,
+    addStyle,
+    updateStyle,
     updateProcessOffset,
     setPrtEmbMode,
     addRampProfile,
     updateRampProfile,
     deleteRampProfile
   } = useApp();
+  const { profile, firebaseUser, activeCategory } = useAuth();
+  const actorName =
+    profile?.displayName || firebaseUser?.displayName || activeCategory || 'IE Engineer';
 
   const isAdmin = accessRole === 'Admin';
-  const [activeTab, setActiveTab] = useState<MasterTab>('calendar');
+  const [activeTab, setActiveTab] = useState<MasterTab>(() => {
+    if (initialTab !== 'calendar') return initialTab;
+    try {
+      const saved = localStorage.getItem('turag_v4_master_active_tab') as MasterTab | null;
+      const valid: MasterTab[] = [
+        'calendar',
+        'factory',
+        'buyers',
+        'styles',
+        'ramps',
+        'offsets',
+        'machines',
+        'ie_cad'
+      ];
+      if (saved && valid.includes(saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return initialTab;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('turag_v4_master_active_tab', activeTab);
+    } catch {
+      // ignore
+    }
+  }, [activeTab]);
+
+  // Transferred IE & CAD Master Data store & sub-tab state
+  const [ieCadStore, setIeCadStore] = useState<IECadStoreState | null>(null);
+  const [ieCadLoading, setIeCadLoading] = useState<boolean>(false);
+  const [ieMasterInitialSubTab, setIeMasterInitialSubTab] =
+    useState<MasterDataSubTab>('operations');
+
+  useEffect(() => {
+    const pendingSubTab = consumePendingIEMasterSubTab();
+    if (pendingSubTab) {
+      setIeMasterInitialSubTab(pendingSubTab as MasterDataSubTab);
+      setActiveTab('ie_cad');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'ie_cad' || ieCadStore) return;
+    let mounted = true;
+    setIeCadLoading(true);
+    void ieCadRepository.loadState().then(loaded => {
+      if (!mounted) return;
+      setIeCadStore(loaded);
+      setIeCadLoading(false);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [activeTab, ieCadStore]);
+
+  const handleUpdateIECadStore = useCallback(
+    (updater: (prev: IECadStoreState) => IECadStoreState) => {
+      setIeCadStore(prev => {
+        if (!prev) return prev;
+        const next = updater(prev);
+        void ieCadRepository.saveState(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleResetIECadToSeed = useCallback(async () => {
+    const fresh = await ieCadRepository.resetToSeed();
+    setIeCadStore(fresh);
+  }, []);
 
   // New Buyer Form
   const [newBuyerName, setNewBuyerName] = useState<string>('');
@@ -59,6 +166,204 @@ export const MasterDataWorkspace: React.FC = () => {
   const [rampBuyersText, setRampBuyersText] = useState<string>('');
   const [rampError, setRampError] = useState<string>('');
   const [confirmDeleteRampId, setConfirmDeleteRampId] = useState<string | null>(null);
+
+  // Unified Style Library list search, image preview & Add/Edit Modal state (Planning + IE & CAD fields)
+  const [styleSearch, setStyleSearch] = useState<string>('');
+  const [previewStyleImage, setPreviewStyleImage] = useState<{ code: string; url: string } | null>(null);
+  const [isStyleModalOpen, setIsStyleModalOpen] = useState<boolean>(false);
+  const [editingStyleId, setEditingStyleId] = useState<string | null>(null);
+  const [styleForm, setStyleForm] = useState<{
+    code: string;
+    buyer: string;
+    category: string;
+    description: string;
+    smv: number;
+    standardManpower: number;
+    targetEfficiency: number;
+    color: string;
+    unit: string;
+    chassisId: string;
+    layoutBy: string;
+    size: string;
+    estimatedQty: number;
+    costingBasis: string;
+    imageDataUrl?: string;
+  }>({
+    code: '',
+    buyer: '',
+    category: '',
+    description: '',
+    smv: 6.0,
+    standardManpower: 26,
+    targetEfficiency: 100,
+    color: '',
+    unit: 'ATPML',
+    chassisId: 'chassis-b1',
+    layoutBy: '',
+    size: 'M',
+    estimatedQty: 10000,
+    costingBasis: 'BASED ON SKETCH',
+    imageDataUrl: undefined
+  });
+
+  const processStyleImageFile = (file: File, onDone: (dataUrl: string) => void) => {
+    if (!file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) return;
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 640;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          onDone(rawUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        onDone(canvas.toDataURL(outputType, 0.82));
+      };
+      img.onerror = () => onDone(rawUrl);
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRowStyleImageUpload = (styleId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processStyleImageFile(file, dataUrl => {
+      updateStyle(styleId, { imageDataUrl: dataUrl });
+    });
+    e.target.value = '';
+  };
+
+  const handleModalStyleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processStyleImageFile(file, dataUrl => {
+      setStyleForm(f => ({ ...f, imageDataUrl: dataUrl }));
+    });
+    e.target.value = '';
+  };
+
+  const filteredStyles = styles.filter(s => {
+    const q = styleSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.code.toLowerCase().includes(q) ||
+      (s.buyer || '').toLowerCase().includes(q) ||
+      (s.category || '').toLowerCase().includes(q) ||
+      (s.description || '').toLowerCase().includes(q) ||
+      (s.color || '').toLowerCase().includes(q) ||
+      (s.unit || '').toLowerCase().includes(q)
+    );
+  });
+
+  const openAddStyleModal = () => {
+    setEditingStyleId(null);
+    setStyleForm({
+      code: '',
+      buyer: buyers[0]?.name || 'HANES',
+      category: categories[0]?.name || 'Basic T-Shirt',
+      description: '',
+      smv: 6.0,
+      standardManpower: 26,
+      targetEfficiency: 100,
+      color: '',
+      unit: 'ATPML',
+      chassisId: 'chassis-b1',
+      layoutBy: '',
+      size: 'M',
+      estimatedQty: 10000,
+      costingBasis: 'BASED ON SKETCH',
+      imageDataUrl: undefined
+    });
+    setIsStyleModalOpen(true);
+  };
+
+  const openEditStyleModal = (st: Style) => {
+    setEditingStyleId(st.id);
+    setStyleForm({
+      code: st.code,
+      buyer: st.buyer || '',
+      category: st.category || '',
+      description: st.description || '',
+      smv: st.smv || 0,
+      standardManpower: st.standardManpower || 26,
+      targetEfficiency: st.targetEfficiency || 100,
+      color: st.color || '',
+      unit: st.unit || 'ATPML',
+      chassisId: st.chassisId || 'chassis-b1',
+      layoutBy: st.layoutBy || '',
+      size: st.size || '',
+      estimatedQty: st.estimatedQty || 10000,
+      costingBasis: st.costingBasis || 'BASED ON SKETCH',
+      imageDataUrl: st.imageDataUrl
+    });
+    setIsStyleModalOpen(true);
+  };
+
+  const handleSaveStyleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = styleForm.code.trim();
+    if (!code) return;
+
+    const payload: Partial<Style> = {
+      code,
+      buyer: styleForm.buyer.trim() || 'HANES',
+      category: styleForm.category.trim() || 'Garment',
+      description:
+        styleForm.description.trim() ||
+        `${styleForm.buyer.trim() || 'Turag'} ${styleForm.category.trim() || 'Style'} (${code})`,
+      smv: Math.max(0, Number(styleForm.smv) || 0),
+      standardManpower: Math.max(1, Math.round(Number(styleForm.standardManpower) || 26)),
+      targetEfficiency: Math.max(1, Math.round(Number(styleForm.targetEfficiency) || 100)),
+      color: styleForm.color.trim() || undefined,
+      unit: styleForm.unit.trim() || undefined,
+      chassisId: styleForm.chassisId.trim() || undefined,
+      layoutBy: styleForm.layoutBy.trim() || undefined,
+      size: styleForm.size.trim() || undefined,
+      estimatedQty: Math.max(1, Number(styleForm.estimatedQty) || 10000),
+      costingBasis: styleForm.costingBasis.trim() || undefined,
+      imageDataUrl: styleForm.imageDataUrl
+    };
+
+    if (editingStyleId) {
+      updateStyle(editingStyleId, payload);
+    } else {
+      addStyle({
+        code: payload.code!,
+        buyer: payload.buyer!,
+        category: payload.category!,
+        description: payload.description!,
+        smv: payload.smv!,
+        standardManpower: payload.standardManpower!,
+        targetEfficiency: payload.targetEfficiency!,
+        machineBreakdown: { lockstitch: 0, overlock: 0, flatlock: 0, barTack: 0, special: 0 },
+        learningCurve: 'Standard 500 (Default)',
+        color: payload.color,
+        unit: payload.unit,
+        chassisId: payload.chassisId,
+        layoutBy: payload.layoutBy,
+        size: payload.size,
+        estimatedQty: payload.estimatedQty,
+        costingBasis: payload.costingBasis,
+        imageDataUrl: payload.imageDataUrl
+      });
+    }
+    setIsStyleModalOpen(false);
+  };
 
   const handleAddBuyerSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -150,9 +455,6 @@ export const MasterDataWorkspace: React.FC = () => {
             <BookOpen className="w-5 h-5 text-amber-500" />
             <span>Master Data Repository, FRP Offsets &amp; Working Calendar</span>
           </h2>
-          <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-            Configure Working Calendar, FRP Process Offsets, Ramp-Up Profiles, Buyers, Style SMVs &amp; Machines
-          </p>
         </div>
 
         {/* Navigation Tabs */}
@@ -167,6 +469,18 @@ export const MasterDataWorkspace: React.FC = () => {
           >
             <Calendar className="w-3.5 h-3.5" />
             <span>Working Calendar</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('factory')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+              activeTab === 'factory'
+                ? 'bg-[var(--color-surface)] text-cyan-500 shadow-xs border border-[var(--color-border)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+            }`}
+          >
+            <Factory className="w-3.5 h-3.5" />
+            <span>Factory &amp; Facilities ({factories.length})</span>
           </button>
 
           <button
@@ -240,11 +554,26 @@ export const MasterDataWorkspace: React.FC = () => {
             <Cpu className="w-3.5 h-3.5" />
             <span>Machines ({machines.length})</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('ie_cad')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
+              activeTab === 'ie_cad'
+                ? 'bg-[var(--color-surface)] text-violet-600 dark:text-violet-400 shadow-xs border border-[var(--color-border)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+            }`}
+          >
+            <Scissors className="w-3.5 h-3.5" />
+            <span>IE &amp; CAD Master Data</span>
+          </button>
         </div>
       </div>
 
       {/* Tab 1: Factory Working Calendar */}
       {activeTab === 'calendar' && <WorkingCalendarEngine />}
+
+      {/* Tab: Factory & Facilities */}
+      {activeTab === 'factory' && <FactoryFacilitiesWorkspace embedded />}
 
       {/* Tab 2: Process Offsets (FRP Engine Settings) */}
       {activeTab === 'offsets' && (
@@ -406,7 +735,7 @@ export const MasterDataWorkspace: React.FC = () => {
             <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
               <Info className="w-4 h-4 text-emerald-500 shrink-0" />
               <span>
-                Learning curve profiles control Day 1, Day 2, Day 3+ ramp quantities. Daily quantity never exceeds calculated Day Target unless manually overridden.
+                All working days use 100% of the planned Day Target directly from Day 1 (no First Day Qty ramp-up reduction), unless manually overridden per cell.
               </span>
             </div>
             {isAdmin && (
@@ -555,38 +884,227 @@ export const MasterDataWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 5: Styles Master */}
+      {/* Tab 5: Unified Styles Library (Planning + IE & CAD Operation Bulletin) — List Format */}
       {activeTab === 'styles' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {styles.map(s => (
-            <div key={s.id} className="bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] p-4 shadow-2xs space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-extrabold text-sm text-sky-600 dark:text-sky-400 font-mono">{s.code}</span>
-                <span className="text-xs bg-[var(--color-surface-2)] border border-[var(--color-border)] font-semibold px-2 py-0.5 rounded">{s.category}</span>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[var(--color-text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={styleSearch}
+                  onChange={e => setStyleSearch(e.target.value)}
+                  placeholder="Search style no, buyer, category, color..."
+                  className="pl-8 pr-3 py-1.5 w-64 sm:w-72 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] text-xs text-[var(--color-text)] focus:outline-none focus:border-indigo-500"
+                />
               </div>
-
-              <p className="text-xs text-[var(--color-text)] font-medium">{s.description}</p>
-
-              <div className="grid grid-cols-3 gap-2 text-xs pt-2 border-t border-[var(--color-border)]">
-                <div>
-                  <span className="text-[10px] text-[var(--color-text-muted)] block">SMV</span>
-                  <strong className="font-mono text-[var(--color-text)]">{s.smv} Min</strong>
-                </div>
-                <div>
-                  <span className="text-[10px] text-[var(--color-text-muted)] block">Standard Operators</span>
-                  <strong className="font-mono text-[var(--color-text)]">{s.standardManpower} Op</strong>
-                </div>
-                <div>
-                  <span className="text-[10px] text-[var(--color-text-muted)] block">Target Efficiency</span>
-                  <strong className="font-mono text-emerald-500">{s.targetEfficiency}%</strong>
-                </div>
-              </div>
-
-              <div className="text-[11px] text-[var(--color-text-muted)] pt-1">
-                Learning Curve: {s.learningCurve}
+              <div className="text-xs text-[var(--color-text-muted)]">
+                Showing <strong className="font-mono text-[var(--color-text)]">{filteredStyles.length}</strong> of{' '}
+                <strong className="font-mono text-[var(--color-text)]">{styles.length}</strong> styles · Connected with{' '}
+                <strong>Planning</strong> &amp; <strong>IE &amp; CAD</strong>
               </div>
             </div>
-          ))}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={openAddStyleModal}
+                className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Style</span>
+              </button>
+            )}
+          </div>
+
+          <div className="bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] shadow-2xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[var(--color-surface-2)] border-b border-[var(--color-border)] text-[11px] font-semibold text-[var(--color-text-muted)]">
+                    <th className="py-2.5 px-3 w-28">Picture</th>
+                    <th className="py-2.5 px-3">Style No</th>
+                    <th className="py-2.5 px-3">Buyer / Category</th>
+                    <th className="py-2.5 px-3 text-right">SMV</th>
+                    <th className="py-2.5 px-3 text-right">Std. MP</th>
+                    <th className="py-2.5 px-3 text-right">Eff %</th>
+                    <th className="py-2.5 px-3">Unit · Chassis</th>
+                    <th className="py-2.5 px-3">Size · Colour</th>
+                    <th className="py-2.5 px-3 text-right">Est. Qty</th>
+                    <th className="py-2.5 px-3">Costing / FOB</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--color-border)]">
+                  {filteredStyles.map(s => (
+                    <tr
+                      key={s.id}
+                      className="hover:bg-[var(--color-surface-2)]/60 transition-colors align-middle"
+                    >
+                      {/* Style Picture Thumbnail + Quick Upload */}
+                      <td className="py-2 px-3">
+                        <div className="flex items-center gap-2">
+                          {s.imageDataUrl ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewStyleImage({ code: s.code, url: s.imageDataUrl! })}
+                              title="Click to enlarge style picture"
+                              className="w-11 h-11 rounded-md border border-[var(--color-border)] bg-white overflow-hidden shrink-0 cursor-pointer hover:ring-2 hover:ring-indigo-500 transition-all"
+                            >
+                              <img
+                                src={s.imageDataUrl}
+                                alt={s.code}
+                                className="w-full h-full object-contain"
+                              />
+                            </button>
+                          ) : (
+                            <div className="w-11 h-11 rounded-md border border-dashed border-[var(--color-border)] bg-[var(--color-surface-2)] flex items-center justify-center text-[var(--color-text-muted)] shrink-0">
+                              <ImageIcon className="w-4 h-4 opacity-60" />
+                            </div>
+                          )}
+
+                          <label
+                            title={s.imageDataUrl ? 'Change style picture' : 'Upload style picture'}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] text-[11px] font-medium text-[var(--color-text)] cursor-pointer whitespace-nowrap"
+                          >
+                            <Upload className="w-3 h-3" />
+                            <span>{s.imageDataUrl ? 'Change' : 'Upload'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={e => handleRowStyleImageUpload(s.id, e)}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </td>
+
+                      {/* Style Code & Source */}
+                      <td className="py-2 px-3">
+                        <div className="font-mono font-bold text-sky-600 dark:text-sky-400 text-xs">
+                          {s.code}
+                        </div>
+                        <div className="text-[10px] text-[var(--color-text-muted)] mt-0.5 space-x-1.5">
+                          {s.route && <span>{s.route}</span>}
+                          {s.syncedFromOrder && (
+                            <span className="text-emerald-600 dark:text-emerald-400">
+                              · Order{s.sourcePo ? ` (${s.sourcePo})` : ''}
+                            </span>
+                          )}
+                          {s.syncedFromIE && (
+                            <span className="text-indigo-600 dark:text-indigo-400">
+                              · IE &amp; CAD{s.bulletinStatus ? ` (${s.bulletinStatus})` : ''}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Buyer, Category & Description */}
+                      <td className="py-2 px-3 max-w-[260px]">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-[var(--color-text)]">{s.buyer || '—'}</span>
+                          <span className="text-[var(--color-text-muted)]">·</span>
+                          <span className="text-[var(--color-text)]">{s.category}</span>
+                        </div>
+                        {s.description && (
+                          <div
+                            className="text-[11px] text-[var(--color-text-muted)] truncate mt-0.5"
+                            title={s.description}
+                          >
+                            {s.description}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* SMV */}
+                      <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-[var(--color-text)] whitespace-nowrap">
+                        {s.smv} min
+                      </td>
+
+                      {/* Standard Manpower */}
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--color-text)] whitespace-nowrap">
+                        {s.standardManpower} Op
+                      </td>
+
+                      {/* Target Efficiency */}
+                      <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                        {s.targetEfficiency}%
+                      </td>
+
+                      {/* Unit & Chassis */}
+                      <td className="py-2 px-3 text-[11px] text-[var(--color-text-muted)] whitespace-nowrap">
+                        <div className="text-[var(--color-text)] font-medium">{s.unit || '—'}</div>
+                        {(s.chassisId || s.layoutBy) && (
+                          <div className="text-[10px]">
+                            {[s.chassisId, s.layoutBy].filter(Boolean).join(' · ')}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Size & Body Colour */}
+                      <td className="py-2 px-3 text-[11px] text-[var(--color-text-muted)] whitespace-nowrap">
+                        <div className="text-[var(--color-text)]">{s.size || '—'}</div>
+                        <div className="text-[10px]">{s.color || '—'}</div>
+                      </td>
+
+                      {/* Estimated Qty */}
+                      <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--color-text)] whitespace-nowrap">
+                        {s.estimatedQty !== undefined ? s.estimatedQty.toLocaleString() : '—'}
+                      </td>
+
+                      {/* Costing Basis / FOB / CM */}
+                      <td className="py-2 px-3 text-[11px] text-[var(--color-text-muted)] whitespace-nowrap">
+                        <div>{s.costingBasis || '—'}</div>
+                        {(s.fob !== undefined || s.cmPerPc !== undefined) && (
+                          <div className="font-mono text-[10px] space-x-2">
+                            {s.fob !== undefined && <span>FOB ${s.fob.toFixed(2)}</span>}
+                            {s.cmPerPc !== undefined && (
+                              <span className="text-emerald-600 dark:text-emerald-400">CM ৳{s.cmPerPc}</span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Row Actions */}
+                      <td className="py-2 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {s.imageDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => updateStyle(s.id, { imageDataUrl: undefined })}
+                              title="Remove style picture"
+                              className="p-1.5 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] hover:bg-rose-500/15 hover:text-rose-500 hover:border-rose-500/40 text-[var(--color-text-muted)] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => openEditStyleModal(s)}
+                              title="Edit style fields"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] text-[11px] font-semibold text-[var(--color-text)] cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+
+                  {filteredStyles.length === 0 && (
+                    <tr>
+                      <td colSpan={11} className="py-8 text-center text-xs text-[var(--color-text-muted)]">
+                        No matching styles found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -620,6 +1138,42 @@ export const MasterDataWorkspace: React.FC = () => {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Tab 8: Transferred IE & CAD Master Data Libraries */}
+      {activeTab === 'ie_cad' && (
+        <div className="space-y-3">
+          <div className="bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[var(--color-text)] flex items-center gap-2">
+                <Scissors className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                <span>IE &amp; CAD Master Data Libraries</span>
+              </h3>
+              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
+                Consolidated IE &amp; CAD libraries: Styles, Operations (GSD), Machines &amp; Thread Rates, Machine Aliases, Settings &amp; Excel Import.
+              </p>
+            </div>
+          </div>
+
+          {ieCadLoading || !ieCadStore ? (
+            <div className="p-10 flex items-center justify-center gap-2 text-xs text-[var(--color-text-muted)] bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)]">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Loading IE &amp; CAD Master Data libraries...</span>
+            </div>
+          ) : (
+            <IEMasterDataView
+              state={ieCadStore}
+              actorName={actorName}
+              initialSubTab={ieMasterInitialSubTab}
+              onUpdateState={handleUpdateIECadStore}
+              onResetToSeed={handleResetIECadToSeed}
+              onOpenStyleWorkspace={styleId => {
+                setPendingIEStyleId(styleId);
+                setAppModuleTab('ie_cad');
+              }}
+            />
+          )}
         </div>
       )}
 
@@ -799,6 +1353,270 @@ export const MasterDataWorkspace: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Unified Style Library Modal */}
+      {isStyleModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4">
+          <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-6 w-full max-w-2xl shadow-2xl text-[var(--color-text)] max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-bold">
+                {editingStyleId ? 'Edit Style Library Entry' : 'Add Style to Unified Style Library'}
+              </h3>
+              <button onClick={() => setIsStyleModalOpen(false)} className="text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveStyleSubmit} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Style No / Code</label>
+                  <input
+                    type="text"
+                    required
+                    value={styleForm.code}
+                    onChange={e => setStyleForm(f => ({ ...f, code: e.target.value }))}
+                    className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] font-mono font-bold text-[var(--color-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Buyer</label>
+                  <input
+                    type="text"
+                    required
+                    value={styleForm.buyer}
+                    onChange={e => setStyleForm(f => ({ ...f, buyer: e.target.value }))}
+                    className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Product Type / Category</label>
+                  <input
+                    type="text"
+                    required
+                    value={styleForm.category}
+                    onChange={e => setStyleForm(f => ({ ...f, category: e.target.value }))}
+                    className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">Description</label>
+                <input
+                  type="text"
+                  value={styleForm.description}
+                  onChange={e => setStyleForm(f => ({ ...f, description: e.target.value }))}
+                  placeholder="Garment specification summary"
+                  className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">SMV (Min)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={styleForm.smv}
+                    onChange={e => setStyleForm(f => ({ ...f, smv: Number(e.target.value) || 0 }))}
+                    className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] font-mono text-right text-[var(--color-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Std. Manpower</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={styleForm.standardManpower}
+                    onChange={e => setStyleForm(f => ({ ...f, standardManpower: Number(e.target.value) || 26 }))}
+                    className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] font-mono text-right text-[var(--color-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Target Eff %</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="150"
+                    value={styleForm.targetEfficiency}
+                    onChange={e => setStyleForm(f => ({ ...f, targetEfficiency: Number(e.target.value) || 100 }))}
+                    className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] font-mono text-right text-[var(--color-text)]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Body Colour</label>
+                  <input
+                    type="text"
+                    value={styleForm.color}
+                    onChange={e => setStyleForm(f => ({ ...f, color: e.target.value }))}
+                    className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[var(--color-border)]">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--color-text-muted)] mb-2">
+                  IE &amp; CAD Operation Bulletin Fields
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold mb-1">Unit</label>
+                    <input
+                      type="text"
+                      value={styleForm.unit}
+                      onChange={e => setStyleForm(f => ({ ...f, unit: e.target.value }))}
+                      placeholder="ATPML / AFWL / ASKML"
+                      className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Chassis</label>
+                    <input
+                      type="text"
+                      value={styleForm.chassisId}
+                      onChange={e => setStyleForm(f => ({ ...f, chassisId: e.target.value }))}
+                      placeholder="chassis-b1"
+                      className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Layout By</label>
+                    <input
+                      type="text"
+                      value={styleForm.layoutBy}
+                      onChange={e => setStyleForm(f => ({ ...f, layoutBy: e.target.value }))}
+                      placeholder="IE Engineer name"
+                      className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Size</label>
+                    <input
+                      type="text"
+                      value={styleForm.size}
+                      onChange={e => setStyleForm(f => ({ ...f, size: e.target.value }))}
+                      placeholder="M / L / XL"
+                      className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Estimated Qty</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={styleForm.estimatedQty}
+                      onChange={e => setStyleForm(f => ({ ...f, estimatedQty: Number(e.target.value) || 10000 }))}
+                      className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] font-mono text-right text-[var(--color-text)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Costing Basis</label>
+                    <input
+                      type="text"
+                      value={styleForm.costingBasis}
+                      onChange={e => setStyleForm(f => ({ ...f, costingBasis: e.target.value }))}
+                      placeholder="BASED ON SKETCH"
+                      className="w-full p-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Style Picture / Garment Sketch Upload */}
+              <div className="pt-2 border-t border-[var(--color-border)]">
+                <label className="block font-semibold mb-2">Style Picture / Garment Sketch</label>
+                <div className="flex flex-wrap items-center gap-4">
+                  {styleForm.imageDataUrl ? (
+                    <img
+                      src={styleForm.imageDataUrl}
+                      alt={styleForm.code || 'Style preview'}
+                      className="w-20 h-20 rounded-lg border border-[var(--color-border)] object-contain bg-white shrink-0"
+                    />
+                  ) : (
+                    <div className="w-20 h-20 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface-2)] flex flex-col items-center justify-center text-[var(--color-text-muted)] shrink-0">
+                      <ImageIcon className="w-5 h-5 opacity-60" />
+                      <span className="text-[10px] mt-1">No picture</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{styleForm.imageDataUrl ? 'Change Picture' : 'Upload Picture'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleModalStyleImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {styleForm.imageDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setStyleForm(f => ({ ...f, imageDataUrl: undefined }))}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] hover:bg-rose-500/15 hover:text-rose-500 font-medium cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsStyleModalOpen(false)}
+                  className="px-3 py-1.5 bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg cursor-pointer"
+                >
+                  Save Style
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Style Picture Enlarged Preview Modal */}
+      {previewStyleImage && (
+        <div
+          onClick={() => setPreviewStyleImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-4 max-w-lg w-full shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-bold font-mono text-[var(--color-text)]">
+                Style Picture — {previewStyleImage.code}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewStyleImage(null)}
+                className="text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-white rounded-lg border border-[var(--color-border)] p-3 flex items-center justify-center">
+              <img
+                src={previewStyleImage.url}
+                alt={previewStyleImage.code}
+                className="max-h-[65vh] w-auto object-contain"
+              />
+            </div>
           </div>
         </div>
       )}

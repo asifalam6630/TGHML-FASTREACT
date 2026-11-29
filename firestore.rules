@@ -1,0 +1,310 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'asifalamipe@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 3 && val.size() <= 200 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidCategory(val) {
+      return val is string && (val == 'Admin' || val == 'Management' || val == 'User');
+    }
+
+    function isValidAccountStatus(val) {
+      return val is string && (val == 'Active' || val == 'Disabled');
+    }
+
+    // 3. Entity Validation Blueprints (Anti-Update-Gap)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'email',
+        'category',
+        'department',
+        'createdAt',
+        'updatedAt',
+        'lastLoginAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'email',
+        'photoURL',
+        'category',
+        'department',
+        'employeeId',
+        'phone',
+        'designation',
+        'unitScope',
+        'status',
+        'createdAt',
+        'updatedAt',
+        'lastLoginAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+      isValidEmail(data.email) &&
+      (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+      isValidCategory(data.category) &&
+      data.department is string && data.department.size() >= 1 && data.department.size() <= 100 &&
+      (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 40)) &&
+      (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+      (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
+      (!('unitScope' in data) || (data.unitScope is string && data.unitScope.size() <= 80)) &&
+      (!('status' in data) || isValidAccountStatus(data.status)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp &&
+      data.lastLoginAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+      isValidId(data.uid) &&
+      isValidEmail(data.email) &&
+      data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidLoginSession(data) {
+      return data.keys().hasAll([
+        'sessionId',
+        'userId',
+        'userName',
+        'email',
+        'category',
+        'department',
+        'status',
+        'device',
+        'loginAt',
+        'durationSec',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'sessionId',
+        'userId',
+        'userName',
+        'email',
+        'category',
+        'department',
+        'status',
+        'device',
+        'loginAt',
+        'logoutAt',
+        'durationSec',
+        'updatedAt'
+      ]) &&
+      isValidId(data.sessionId) &&
+      isValidId(data.userId) &&
+      data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+      isValidEmail(data.email) &&
+      isValidCategory(data.category) &&
+      data.department is string && data.department.size() >= 1 && data.department.size() <= 100 &&
+      data.status is string && (data.status == 'online' || data.status == 'logged_out') &&
+      data.device is string && data.device.size() >= 1 && data.device.size() <= 120 &&
+      data.loginAt is timestamp &&
+      (!('logoutAt' in data) || data.logoutAt is timestamp) &&
+      data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 8640000 &&
+      data.updatedAt is timestamp;
+    }
+
+    // 4. Users Collection (PII Isolated, Zero Self-Escalation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && (
+        resource.data.uid == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().lastLoginAt == request.time && (
+          (
+            isOwner(userId) &&
+            incoming().email == request.auth.token.email &&
+            (!('status' in incoming()) || incoming().status == 'Active') &&
+            (
+              incoming().category == 'Management' ||
+              incoming().category == 'User' ||
+              (incoming().category == 'Admin' && isAdmin())
+            )
+          ) ||
+          isAdmin()
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin can update category, status, department, and UCP user info
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'category',
+              'department',
+              'employeeId',
+              'phone',
+              'designation',
+              'unitScope',
+              'status',
+              'updatedAt',
+              'lastLoginAt'
+            ])
+          ) ||
+          // Tier 2: Owner can only update their own non-privilege profile fields
+          (
+            isOwner(userId) &&
+            incoming().category == existing().category &&
+            (incoming().lastLoginAt == existing().lastLoginAt || incoming().lastLoginAt == request.time) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'department',
+              'updatedAt',
+              'lastLoginAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 5. Admins Registry Collection (Authoritative RBAC Source of Truth)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if false;
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 6. Login Sessions Collection (Real-Time Session Activity Monitor)
+    match /loginSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().userId == request.auth.uid)
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.userId == request.auth.uid ||
+        isBootstrappedAdmin()
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(sessionId) &&
+        isValidLoginSession(incoming()) &&
+        incoming().sessionId == sessionId &&
+        incoming().userId == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().status == 'online' &&
+        !('logoutAt' in incoming()) &&
+        incoming().loginAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().category == 'Management' ||
+          incoming().category == 'User' ||
+          (incoming().category == 'Admin' && isAdmin())
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(sessionId) &&
+        isValidLoginSession(incoming()) &&
+        incoming().sessionId == existing().sessionId &&
+        incoming().userId == existing().userId &&
+        incoming().email == existing().email &&
+        incoming().category == existing().category &&
+        incoming().loginAt == existing().loginAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin override
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'logoutAt',
+              'durationSec',
+              'updatedAt'
+            ])
+          ) ||
+          // Tier 2: Owner closing an active (online) session (Terminal State Locking)
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'online' &&
+            incoming().status == 'logged_out' &&
+            'logoutAt' in incoming() &&
+            incoming().logoutAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'logoutAt',
+              'durationSec',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(sessionId) && isAdmin();
+    }
+
+    // 7. Connection Test Path (Read-Only Probe)
+    match /test/connection {
+      allow get: if false;
+    }
+  }
+}

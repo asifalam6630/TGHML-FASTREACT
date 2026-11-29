@@ -105,3 +105,41 @@
   filter: invert(0.8);
   cursor: pointer;
 }
+
+/* A4 Portrait Print Layout for Turag IE & CAD Documents */
+@page {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .ie-print-area {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .ie-print-area table {
+    page-break-inside: auto;
+  }
+
+  .ie-print-area tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+}
+
