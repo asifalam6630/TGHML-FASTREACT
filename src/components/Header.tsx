@@ -157,7 +157,7 @@ export const Header: React.FC = () => {
     { id: 'reports', label: 'Planning Grid', icon: <BarChart3 className="w-3.5 h-3.5" /> },
     { id: 'engine', label: 'Line Allocation', icon: <Compass className="w-3.5 h-3.5" /> },
     { id: 'production_tracking', label: 'Production Status', icon: <ClipboardCheck className="w-3.5 h-3.5" /> },
-    { id: 'ie_cad', label: 'IE & CAD', icon: <Scissors className="w-3.5 h-3.5" /> },
+    { id: 'ie_cad', label: 'IE Engineering', icon: <Scissors className="w-3.5 h-3.5" /> },
     { id: 'orders', label: 'Order Database', icon: <Database className="w-3.5 h-3.5" />, count: plans.length },
     { id: 'import', label: 'Excel Upload', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
     { id: 'master', label: 'Master Data', icon: <BookOpen className="w-3.5 h-3.5" /> },
