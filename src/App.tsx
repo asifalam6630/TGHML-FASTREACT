@@ -1,7 +1,7 @@
 import React from 'react';
+import { Loader2 } from 'lucide-react';
 
 const turagLogoUrl = import.meta.env.BASE_URL + 'assets/aistudio/image_bfec73ab.png';
-import { Loader2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppProvider, useApp } from './context/AppContext';
