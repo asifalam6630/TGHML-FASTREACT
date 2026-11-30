@@ -178,9 +178,6 @@ export const OperatorAllocationTab: React.FC<OperatorAllocationTabProps> = ({
           <h3 className="text-sm font-bold text-[var(--color-text)]">
             Skill-Aware Operator Allocation — {bulletin.styleNo} ({bulletin.lineNumber || 'Line TBD'})
           </h3>
-          <p className="text-xs text-[var(--color-text-muted)]">
-            Matches each operation's required skill level against certified Operator Skill Matrix ratings and historical efficiency. Add one or multiple operators per operation and confirm — Operation Breakdown reflects confirmed operators as view-only.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
