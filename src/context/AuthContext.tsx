@@ -114,7 +114,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const VIEW_CATEGORY_KEY = 'turag_v4_selected_login_category';
 const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
 const API_BASE_URL = rawApiBaseUrl.endsWith('/') ? rawApiBaseUrl.slice(0, -1) : rawApiBaseUrl;
-const apiUrl = (path: string) => API_BASE_URL + path; = (path: string) => API_BASE_URL + path;
+const apiUrl = (path: string) => API_BASE_URL + path;
 
 function detectDeviceLabel(): string {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
