@@ -1293,7 +1293,7 @@ export const PlanningBoard: React.FC = () => {
                 </div>
 
                 <button
-                  onClick={() => setActiveTab('allocation')}
+                  onClick={() => setActiveTab('engine')}
                   className="w-full bg-[#080d17] hover:bg-slate-800 text-white rounded-md px-2 py-0.5 text-[10px] font-semibold flex items-center justify-between transition-colors cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5">
