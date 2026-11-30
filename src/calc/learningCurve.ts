@@ -76,6 +76,106 @@ export function getSkillLevelMaster(level: SkillLevel): SkillLevelMaster {
   return SKILL_LEVEL_MASTERS.find(m => m.level === level) || SKILL_LEVEL_MASTERS[2];
 }
 
+export interface AssignedOperatorEntry {
+  id?: string;
+  name: string;
+}
+
+/**
+ * Resolves all operators assigned to an Operation Bulletin row (supporting both
+ * multi-operator arrays and legacy single-operator fields) with deduplication.
+ */
+export function getRowAssignedOperators(
+  row: Pick<
+    OBOperationRow,
+    'assignedOperatorIds' | 'operatorNames' | 'assignedOperatorId' | 'operatorName'
+  >,
+  operators: OperatorMaster[]
+): AssignedOperatorEntry[] {
+  const entries: AssignedOperatorEntry[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushUnique = (id: string | undefined, name: string | undefined) => {
+    const cleanId = (id || '').trim() || undefined;
+    let cleanName = (name || '').trim();
+    let resolvedId = cleanId;
+
+    if (resolvedId && !cleanName) {
+      const matched = operators.find(o => o.id === resolvedId);
+      if (matched) cleanName = matched.name;
+    } else if (!resolvedId && cleanName) {
+      const matched = operators.find(
+        o => o.name.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (matched) {
+        resolvedId = matched.id;
+        cleanName = matched.name;
+      }
+    }
+
+    if (!resolvedId && !cleanName) return;
+    const dedupeKey = resolvedId ? `id:${resolvedId}` : `name:${cleanName.toLowerCase()}`;
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+    entries.push({ id: resolvedId, name: cleanName || resolvedId || '' });
+  };
+
+  if (Array.isArray(row.assignedOperatorIds) || Array.isArray(row.operatorNames)) {
+    const ids = row.assignedOperatorIds || [];
+    const names = row.operatorNames || [];
+    const maxLen = Math.max(ids.length, names.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      pushUnique(ids[i], names[i]);
+    }
+    return entries;
+  }
+
+  if (row.assignedOperatorId) {
+    const matched = operators.find(o => o.id === row.assignedOperatorId);
+    pushUnique(row.assignedOperatorId, matched?.name || row.operatorName);
+    return entries;
+  }
+
+  if ((row.operatorName || '').trim()) {
+    row.operatorName!
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .forEach(part => pushUnique(undefined, part));
+  }
+
+  return entries;
+}
+
+/**
+ * Builds a normalized OBOperationRow patch from a list of assigned operators,
+ * keeping multi-operator arrays and legacy primary fields in sync.
+ */
+export function buildRowOperatorPatch(
+  entries: AssignedOperatorEntry[]
+): Partial<OBOperationRow> {
+  const deduped: AssignedOperatorEntry[] = [];
+  const seen = new Set<string>();
+  entries.forEach(entry => {
+    const id = entry.id?.trim() || undefined;
+    const name = entry.name.trim();
+    if (!id && !name) return;
+    const key = id ? `id:${id}` : `name:${name.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    deduped.push({ id, name: name || id || '' });
+  });
+
+  return {
+    assignedOperatorIds: deduped
+      .map(e => e.id)
+      .filter((id): id is string => Boolean(id)),
+    operatorNames: deduped.map(e => e.name),
+    assignedOperatorId: deduped[0]?.id,
+    operatorName: deduped.map(e => e.name).join(', ')
+  };
+}
+
 /**
  * Derive an operator's overall skill classification from their approved assessments.
  */
@@ -604,6 +704,7 @@ export interface OperationAllocationAnalysis {
   baseInitialEffPct: number;
   baseTargetEffPct: number;
   assignedOperator: OperatorMaster | null;
+  assignedOperators: OperatorMaster[];
   assignedOperatorLevel: SkillLevel | null;
   assignedAssessmentStatus: 'Approved' | 'Pending' | 'Unassessed';
   gapDelta: number;
@@ -703,16 +804,19 @@ export function analyzeBulletinAllocationAndSkillGaps(params: {
   const { bulletin, obResult, operators, assessments, config } = params;
   const activeOperators = operators.filter(o => o.active !== false);
 
-  // Track which operator IDs are already assigned in this bulletin
-  const assignedOpRowMap = new Map<string, string>();
+  // Track which operator IDs are already assigned across rows in this bulletin
+  const assignedOpRowMap = new Map<string, Set<string>>();
   bulletin.operations.forEach(r => {
-    if (r.assignedOperatorIds && r.assignedOperatorIds.length > 0) {
-      r.assignedOperatorIds.forEach(opId => {
-        if (opId) assignedOpRowMap.set(opId, r.id);
-      });
-    } else if (r.assignedOperatorId) {
-      assignedOpRowMap.set(r.assignedOperatorId, r.id);
-    }
+    getRowAssignedOperators(r, activeOperators).forEach(entry => {
+      if (entry.id) {
+        let set = assignedOpRowMap.get(entry.id);
+        if (!set) {
+          set = new Set<string>();
+          assignedOpRowMap.set(entry.id, set);
+        }
+        set.add(r.id);
+      }
+    });
   });
 
   const rows: OperationAllocationAnalysis[] = bulletin.operations.map((row, idx) => {
@@ -721,17 +825,25 @@ export function analyzeBulletinAllocationAndSkillGaps(params: {
     const base = resolveOperationLearningParams(row, config);
     const reqRank = SKILL_LEVEL_RANK[base.requiredSkillLevel];
 
-    // Match assigned operator by ID first, or fallback by exact name match
-    const assignedOperator =
-      (row.assignedOperatorId
-        ? activeOperators.find(o => o.id === row.assignedOperatorId)
-        : null) ||
-      (row.operatorName
-        ? activeOperators.find(
-            o => o.name.trim().toLowerCase() === row.operatorName!.trim().toLowerCase()
-          )
-        : null) ||
-      null;
+    // Match all assigned operators by ID or exact name
+    const assignedEntries = getRowAssignedOperators(row, activeOperators);
+    const assignedOperators: OperatorMaster[] = [];
+    const seenAssignedIds = new Set<string>();
+    assignedEntries.forEach(entry => {
+      const matched =
+        (entry.id ? activeOperators.find(o => o.id === entry.id) : null) ||
+        (entry.name
+          ? activeOperators.find(
+              o => o.name.trim().toLowerCase() === entry.name.trim().toLowerCase()
+            )
+          : null) ||
+        null;
+      if (matched && !seenAssignedIds.has(matched.id)) {
+        seenAssignedIds.add(matched.id);
+        assignedOperators.push(matched);
+      }
+    });
+    const assignedOperator = assignedOperators[0] || null;
 
     // Evaluate all active operators as candidates
     const candidates: OperatorCandidateMatch[] = activeOperators
@@ -769,8 +881,11 @@ export function analyzeBulletinAllocationAndSkillGaps(params: {
           op,
           config
         );
-        const alreadyAssignedElsewhere =
-          assignedOpRowMap.has(op.id) && assignedOpRowMap.get(op.id) !== row.id;
+        const assignedRowSet = assignedOpRowMap.get(op.id);
+        const alreadyAssignedElsewhere = Boolean(
+          assignedRowSet &&
+            (assignedRowSet.size > 1 || (assignedRowSet.size === 1 && !assignedRowSet.has(row.id)))
+        );
 
         // Suitability score for sorting recommendations
         const score =
@@ -813,9 +928,16 @@ export function analyzeBulletinAllocationAndSkillGaps(params: {
     );
     const availableQualified = qualifiedCandidates.filter(c => !c.alreadyAssignedElsewhere);
 
-    const assignedCandidate = assignedOperator
-      ? candidates.find(c => c.operator.id === assignedOperator.id) || null
-      : null;
+    const assignedCandidates = assignedOperators
+      .map(op => candidates.find(c => c.operator.id === op.id))
+      .filter((c): c is OperatorCandidateMatch => Boolean(c));
+    // For multi-operator rows, evaluate ramp & gap risk against the lowest-skill assigned operator
+    const assignedCandidate =
+      assignedCandidates.length > 0
+        ? assignedCandidates.reduce((worst, curr) =>
+            curr.gapDelta < worst.gapDelta ? curr : worst
+          )
+        : null;
 
     let status: OperationAllocationAnalysis['status'] = 'Unassigned';
     let flagForTraining = false;
@@ -884,6 +1006,7 @@ export function analyzeBulletinAllocationAndSkillGaps(params: {
       baseInitialEffPct: base.baseInitialEffPct,
       baseTargetEffPct: base.baseTargetEffPct,
       assignedOperator,
+      assignedOperators,
       assignedOperatorLevel: assignedCandidate?.certifiedLevel ?? null,
       assignedAssessmentStatus: assignedCandidate?.assessmentStatus ?? 'Unassessed',
       gapDelta,
@@ -1224,7 +1347,12 @@ export function computeOperationWiseLearningCurves(params: {
       machineCode: r.machineCode,
       complexity: r.complexity,
       requiredSkillLevel: r.requiredSkillLevel,
-      assignedOperatorName: r.assignedOperator?.name || rawRow?.operatorName || 'Unassigned',
+      assignedOperatorName:
+        rawRow?.operatorName ||
+        (r.assignedOperators.length > 0
+          ? r.assignedOperators.map(o => o.name).join(', ')
+          : r.assignedOperator?.name) ||
+        'Unassigned',
       assignedSkillLevel: r.assignedOperatorLevel,
       adjustedLearningDays: r.adjustedLearningDays,
       points

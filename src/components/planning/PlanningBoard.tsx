@@ -88,6 +88,23 @@ function formatFullDateUtc(dateStr: string): string {
   return `${String(d).padStart(2, '0')}-${MONTH_NAMES_SHORT[m - 1] || ''}-${y}`;
 }
 
+function getIsoWeekNumberUtc(dateStr: string): number {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayNum = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+  return Math.ceil(((dt.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
+
+function getMonthEndDateUtc(year: number, month1To12: number): string {
+  const last = new Date(Date.UTC(year, month1To12, 0));
+  const y = last.getUTCFullYear();
+  const m = String(last.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(last.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function hasCardManualOverrides(card: PlanCard): boolean {
   const cellCount = card.overrides ? Object.keys(card.overrides).length : 0;
   const startCount = card.processStartOverrides ? Object.keys(card.processStartOverrides).length : 0;
@@ -164,8 +181,6 @@ export const PlanningBoard: React.FC = () => {
   const [selectedSectionFilter, setSelectedSectionFilter] = useState<string>('all');
   const [selectedLineFilter, setSelectedLineFilter] = useState<string>('all');
   const [runStatusFilter, setRunStatusFilter] = useState<string>('all');
-  const [cuttingStatusFilter, setCuttingStatusFilter] = useState<string>('all');
-  const [sewingStatusFilter, setSewingStatusFilter] = useState<string>('all');
   const [boardViewMode, setBoardViewMode] = useState<'active' | 'completed' | 'all'>('active');
   const [processFilter, setProcessFilter] = useState<BoardProcessFilter>('SEW');
   const [colorMode, setColorMode] = useState<CardColorMode>('style_buyer_change');
@@ -225,10 +240,49 @@ export const PlanningBoard: React.FC = () => {
   // Undo Toast state (for finite capacity auto-resolve)
   const [showUndoToast, setShowUndoToast] = useState<boolean>(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [ganttViewportHeight, setGanttViewportHeight] = useState<number>(600);
+  const [ganttViewportWidth, setGanttViewportWidth] = useState<number>(1280);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      if (el.clientHeight > 0) setGanttViewportHeight(el.clientHeight);
+      if (el.clientWidth > 0) setGanttViewportWidth(el.clientWidth);
+    };
+    updateSize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => updateSize());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Dynamic current year & month derived from live todayStr
+  const currentYear = Number(todayStr.slice(0, 4)) || new Date().getFullYear();
+  const currentMonth = Number(todayStr.slice(5, 7)) || (new Date().getMonth() + 1);
+  const currentMonthKey = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+  const currentMonthStart = `${currentMonthKey}-01`;
+
+  const pendingScrollTargetRef = useRef<{
+    type: 'current_month' | 'today' | 'month';
+    monthKey?: string;
+    smooth: boolean;
+  } | null>({ type: 'current_month', smooth: false });
+
+  const getScaleDayPx = (scale: TimeScale, monthWorkingDayCount = 26): number => {
+    const usableTimelineWidth = Math.max(600, ganttViewportWidth - 240);
+    if (scale === 'monthly') {
+      return Math.max(38, Math.min(62, Math.floor(usableTimelineWidth / Math.max(20, monthWorkingDayCount))));
+    }
+    if (scale === 'weekly') {
+      return Math.max(80, Math.min(110, Math.floor(usableTimelineWidth / 12)));
+    }
+    return Math.max(126, Math.min(165, Math.floor(usableTimelineWidth / 7)));
+  };
 
   const handleResetView = () => {
-    setDayPx(92);
     setTimeScale('weekly');
+    setDayPx(getScaleDayPx('weekly'));
     setTrackView('multiple');
     setFromDate('');
     setToDate('');
@@ -236,46 +290,40 @@ export const PlanningBoard: React.FC = () => {
     setSelectedSectionFilter('all');
     setSelectedLineFilter('all');
     setRunStatusFilter('all');
-    setCuttingStatusFilter('all');
-    setSewingStatusFilter('all');
     setBoardViewMode('active');
     setProcessFilter('SEW');
     setColorMode('style_buyer_change');
     setSearchQuery('');
+    pendingScrollTargetRef.current = { type: 'current_month', smooth: true };
   };
 
   const handleTimeScaleChange = (scale: TimeScale) => {
     setTimeScale(scale);
-    if (scale === 'monthly') setDayPx(56);
-    else if (scale === 'weekly') setDayPx(92);
-    else setDayPx(130);
+    const currentMonthDays = timelineDays.filter(d => d.monthKey === currentMonthKey).length || 26;
+    setDayPx(getScaleDayPx(scale, currentMonthDays));
+    if (!fromDate && !toDate) {
+      pendingScrollTargetRef.current = { type: 'current_month', smooth: true };
+    }
   };
-
-  const pendingScrollToTodayRef = useRef<boolean>(false);
 
   const handleSetToday = () => {
     const liveToday = getLiveCalendarTodayStr();
     setTodayStr(liveToday);
-    const inDefaultRange = liveToday >= '2026-11-01' && liveToday <= '2026-12-05';
-    if (inDefaultRange) {
-      if (fromDate === '' && toDate === '' && scrollContainerRef.current) {
-        const idx = timelineDays.findIndex(d => d.dateStr >= liveToday);
-        const targetLeft = idx >= 0 ? Math.max(0, idx * dayPx - 180) : 0;
-        scrollContainerRef.current.scrollTo({ left: targetLeft, behavior: 'smooth' });
-      } else {
-        pendingScrollToTodayRef.current = true;
-        setFromDate('');
-        setToDate('');
-      }
+    const isCoveredByCustomRange =
+      (!fromDate || liveToday >= fromDate) && (!toDate || liveToday <= toDate);
+    if (isCoveredByCustomRange && scrollContainerRef.current) {
+      const idx = timelineDays.findIndex(d => d.dateStr >= liveToday);
+      const targetLeft = idx >= 0 ? Math.max(0, idx * dayPx - dayPx * 2) : 0;
+      scrollContainerRef.current.scrollTo({ left: targetLeft, behavior: 'smooth' });
     } else {
-      pendingScrollToTodayRef.current = true;
-      setFromDate(addCalendarDays(liveToday, -7));
-      setToDate(addCalendarDays(liveToday, 30));
+      pendingScrollTargetRef.current = { type: 'today', smooth: true };
+      setFromDate('');
+      setToDate('');
     }
   };
 
   const handleZoomIn = () => setDayPx(prev => Math.min(200, prev + 12));
-  const handleZoomOut = () => setDayPx(prev => Math.max(48, prev - 12));
+  const handleZoomOut = () => setDayPx(prev => Math.max(36, prev - 12));
 
   const handleAutoResolveClick = () => {
     if (!isAdmin) return;
@@ -335,6 +383,20 @@ export const PlanningBoard: React.FC = () => {
     return availableLinesForSelect.filter(l => l.id === selectedLineFilter);
   }, [availableLinesForSelect, selectedLineFilter]);
 
+  // Adaptive compact row height scaled to the number of lines shown in one display
+  const rowMetrics = useMemo(() => {
+    const headerHeightPx = 50;
+    const usableHeight = Math.max(300, ganttViewportHeight - headerHeightPx);
+    const visibleLineCount = Math.max(1, filteredLines.length);
+    const idealRowPx = Math.floor(usableHeight / visibleLineCount);
+    const singleLaneRowPx = Math.max(40, Math.min(54, idealRowPx));
+    const topOffsetPx = 3;
+    const laneGapPx = 3;
+    const cardHeightPx = singleLaneRowPx - topOffsetPx * 2;
+    const laneStepPx = cardHeightPx + laneGapPx;
+    return { singleLaneRowPx, topOffsetPx, laneGapPx, cardHeightPx, laneStepPx };
+  }, [ganttViewportHeight, filteredLines.length]);
+
   const filteredLineIdSet = useMemo(
     () => new Set(filteredLines.map(l => l.id)),
     [filteredLines]
@@ -386,9 +448,6 @@ export const PlanningBoard: React.FC = () => {
       const snap = orderSnapshotsById.get(p.id);
       if (!snap) return;
 
-      if (cuttingStatusFilter !== 'all' && snap.cutting.status !== cuttingStatusFilter) return;
-      if (sewingStatusFilter !== 'all' && snap.sewing.status !== sewingStatusFilter) return;
-
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchPo = p.poNumber.toLowerCase().includes(q);
@@ -410,8 +469,6 @@ export const PlanningBoard: React.FC = () => {
     selectedLineFilter,
     filteredLineIdSet,
     runStatusFilter,
-    cuttingStatusFilter,
-    sewingStatusFilter,
     orderSnapshotsById,
     searchQuery
   ]);
@@ -437,73 +494,163 @@ export const PlanningBoard: React.FC = () => {
     return activeOrderSnapshots.map(s => s.card);
   }, [boardViewMode, activeOrderSnapshots, completedOrderSnapshots, scopedSnapshots]);
 
-  // Generate Working Days Columns for the Gantt Board using UTC-safe helpers
+  // Auto-set full-year(s) calendar bounds covering all 12 months of currentYear (+ adjacent plan years / next year in Q4)
+  const autoCalendarBounds = useMemo(() => {
+    let minYear = currentYear;
+    let maxYear = currentMonth >= 10 ? currentYear + 1 : currentYear;
+
+    allocatedPlans.forEach(p => {
+      const sy = Number((p.startDate || '').slice(0, 4));
+      const ey = Number((p.endDate || '').slice(0, 4));
+      if (sy >= currentYear - 1 && sy <= currentYear + 2) {
+        if (sy < minYear) minYear = sy;
+      }
+      if (ey >= currentYear - 1 && ey <= currentYear + 2) {
+        if (ey > maxYear) maxYear = ey;
+      }
+    });
+
+    return {
+      minYear,
+      maxYear,
+      startStr: `${minYear}-01-01`,
+      endStr: `${maxYear}-12-31`
+    };
+  }, [currentYear, currentMonth, allocatedPlans]);
+
+  // Generate Working Days Columns dynamically across the auto-set calendar year(s)
   const timelineDays = useMemo(() => {
     const dayList: {
       dateStr: string;
       dayNum: string;
       dayOfWeek: string;
       monthKey: string;
+      monthShort: string;
       monthLabel: string;
+      year: number;
+      weekNo: number;
+      isWeekStart: boolean;
+      isMonthFirstWorkingDay: boolean;
+      isCurrentMonth: boolean;
       isToday: boolean;
       isSaturday: boolean;
     }[] = [];
 
-    const startStr = fromDate || '2026-11-01';
-    const endStr = toDate || '2026-12-05';
+    const startStr = fromDate || autoCalendarBounds.startStr;
+    const endStr = toDate || autoCalendarBounds.endStr;
     if (startStr > endStr) return dayList;
 
     let cursor = startStr;
     let guard = 0;
-    while (cursor <= endStr && guard < 400) {
+    let prevMonthKey = '';
+    let prevWeekNo = -1;
+    while (cursor <= endStr && guard < 2000) {
       guard++;
       if (isWorkingDay(cursor, calendarContext)) {
         const [y, m, d] = cursor.split('-').map(Number);
         const dow = getDayOfWeekUtc(cursor);
+        const monthKey = `${y}-${String(m).padStart(2, '0')}`;
+        const weekNo = getIsoWeekNumberUtc(cursor);
+        const isMonthFirstWorkingDay = monthKey !== prevMonthKey;
+        const isWeekStart = weekNo !== prevWeekNo || dow === 6;
         dayList.push({
           dateStr: cursor,
           dayNum: String(d).padStart(2, '0'),
           dayOfWeek: WEEKDAY_NAMES_SHORT[dow] || '',
-          monthKey: `${y}-${String(m).padStart(2, '0')}`,
+          monthKey,
+          monthShort: MONTH_NAMES_SHORT[m - 1] || '',
           monthLabel: `${MONTH_NAMES_FULL[m - 1] || ''} ${y}`,
+          year: y,
+          weekNo,
+          isWeekStart,
+          isMonthFirstWorkingDay,
+          isCurrentMonth: monthKey === currentMonthKey,
           isToday: cursor === todayStr,
           isSaturday: dow === 6
         });
+        prevMonthKey = monthKey;
+        prevWeekNo = weekNo;
       }
       cursor = addCalendarDays(cursor, 1);
     }
     return dayList;
-  }, [fromDate, toDate, calendarContext, todayStr]);
+  }, [fromDate, toDate, autoCalendarBounds, calendarContext, todayStr, currentMonthKey]);
 
+  // Keep front view anchored to the current month (or Today / selected month) automatically
   useEffect(() => {
-    if (!pendingScrollToTodayRef.current) return;
-    pendingScrollToTodayRef.current = false;
-    if (scrollContainerRef.current) {
+    const target = pendingScrollTargetRef.current;
+    if (!target || !scrollContainerRef.current || timelineDays.length === 0) return;
+    pendingScrollTargetRef.current = null;
+
+    let targetIdx = 0;
+    let leadOffset = 0;
+    if (target.type === 'current_month') {
+      const idx = timelineDays.findIndex(d => d.monthKey >= currentMonthKey);
+      targetIdx = idx >= 0 ? idx : 0;
+    } else if (target.type === 'month' && target.monthKey) {
+      const idx = timelineDays.findIndex(d => d.monthKey === target.monthKey);
+      targetIdx = idx >= 0 ? idx : 0;
+    } else if (target.type === 'today') {
       const idx = timelineDays.findIndex(d => d.dateStr >= todayStr);
-      const targetLeft = idx >= 0 ? Math.max(0, idx * dayPx - 180) : 0;
-      scrollContainerRef.current.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      targetIdx = idx >= 0 ? idx : 0;
+      leadOffset = dayPx * 2;
     }
-  }, [timelineDays, dayPx, todayStr]);
+
+    const targetLeft = Math.max(0, targetIdx * dayPx - leadOffset);
+    scrollContainerRef.current.scrollTo({
+      left: targetLeft,
+      behavior: target.smooth ? 'smooth' : 'auto'
+    });
+  }, [timelineDays, dayPx, todayStr, currentMonthKey]);
+
+  // When current month rolls over automatically, align front view to the new current month
+  const lastAutoMonthKeyRef = useRef<string>(currentMonthKey);
+  useEffect(() => {
+    if (lastAutoMonthKeyRef.current !== currentMonthKey) {
+      lastAutoMonthKeyRef.current = currentMonthKey;
+      if (!fromDate && !toDate) {
+        pendingScrollTargetRef.current = { type: 'current_month', smooth: true };
+      }
+    }
+  }, [currentMonthKey, fromDate, toDate]);
 
   // Group timeline working days into contiguous Month & Year header bands
   const timelineMonths = useMemo(() => {
-    const groups: { key: string; label: string; count: number }[] = [];
-    for (const day of timelineDays) {
+    const groups: {
+      key: string;
+      label: string;
+      year: number;
+      count: number;
+      startIdx: number;
+      isCurrentMonth: boolean;
+    }[] = [];
+    timelineDays.forEach((day, idx) => {
       const last = groups[groups.length - 1];
       if (last && last.key === day.monthKey) {
         last.count += 1;
       } else {
-        groups.push({ key: day.monthKey, label: day.monthLabel, count: 1 });
+        groups.push({
+          key: day.monthKey,
+          label: day.monthLabel,
+          year: day.year,
+          count: 1,
+          startIdx: idx,
+          isCurrentMonth: day.monthKey === currentMonthKey
+        });
       }
-    }
+    });
     return groups;
-  }, [timelineDays]);
+  }, [timelineDays, currentMonthKey]);
 
-  // Extended Horizon Working Days (Nov 01 -> Jan 22) for Daily Output & Heatmap Matrix (UTC-safe)
+  // Dynamic 3-Month Horizon starting from Current Month for Daily Output & Heatmap Matrix (UTC-safe)
   const analyticsDays = useMemo(() => {
     const days: { dateStr: string; shortLabel: string; isToday: boolean }[] = [];
-    let cursor = '2026-11-01';
-    const endStr = '2027-01-22';
+    const endMonthOffset = currentMonth + 2; // current month + next 2 months
+    const endYear = currentYear + Math.floor((endMonthOffset - 1) / 12);
+    const endMonth = ((endMonthOffset - 1) % 12) + 1;
+
+    let cursor = fromDate || currentMonthStart;
+    const endStr = toDate || getMonthEndDateUtc(endYear, endMonth);
     let guard = 0;
 
     while (cursor <= endStr && guard < 200) {
@@ -518,7 +665,7 @@ export const PlanningBoard: React.FC = () => {
       cursor = addCalendarDays(cursor, 1);
     }
     return days;
-  }, [calendarContext, todayStr]);
+  }, [calendarContext, todayStr, currentYear, currentMonth, currentMonthStart, fromDate, toDate]);
 
   // Helper: get displayed start/end dates for a card based on the active Process dropdown
   const getProcessRange = (card: PlanCard): { startDate: string; endDate: string; totalQty: number; workingDays: number } | null => {
@@ -695,6 +842,16 @@ export const PlanningBoard: React.FC = () => {
       return isConflicted
         ? { card: 'bg-rose-950/80 border-rose-500 ring-1 ring-rose-400/70', badge: 'bg-rose-600 text-white', dot: 'bg-rose-400' }
         : { card: 'bg-blue-950/75 border-blue-500/75', badge: 'bg-blue-600 text-white', dot: 'bg-emerald-400' };
+    }
+    if (colorMode === 'ob_covered_status') {
+      const ob = orderSnapshotsById.get(p.id)?.ob;
+      if (ob?.available) {
+        if (ob.status === 'Approved' || ob.status === 'Locked') {
+          return { card: 'bg-emerald-950/85 border-emerald-500/80', badge: 'bg-emerald-600 text-white', dot: 'bg-emerald-400' };
+        }
+        return { card: 'bg-teal-950/85 border-teal-400/80', badge: 'bg-teal-500 text-slate-950', dot: 'bg-teal-400' };
+      }
+      return { card: 'bg-amber-950/80 border-amber-500/80', badge: 'bg-amber-500 text-slate-950', dot: 'bg-amber-400' };
     }
     if (colorMode === 'present_status') {
       if (p.presentStatus === 'Sewing') return { card: 'bg-emerald-950/75 border-emerald-500/75', badge: 'bg-emerald-600 text-white', dot: 'bg-emerald-400' };
@@ -956,30 +1113,6 @@ export const PlanningBoard: React.FC = () => {
                 </select>
 
                 <select
-                  value={cuttingStatusFilter}
-                  onChange={e => setCuttingStatusFilter(e.target.value)}
-                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
-                >
-                  <option value="all">Cutting: all</option>
-                  <option value="Not Started">Cutting: Not Started</option>
-                  <option value="In Progress">Cutting: In Progress</option>
-                  <option value="Partially Completed">Cutting: Partially Completed</option>
-                  <option value="Completed">Cutting: Completed</option>
-                </select>
-
-                <select
-                  value={sewingStatusFilter}
-                  onChange={e => setSewingStatusFilter(e.target.value)}
-                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
-                >
-                  <option value="all">Sewing: all</option>
-                  <option value="Not Started">Sewing: Not Started</option>
-                  <option value="In Progress">Sewing: In Progress</option>
-                  <option value="Partially Completed">Sewing: Partially Completed</option>
-                  <option value="Completed">Sewing: Completed</option>
-                </select>
-
-                <select
                   value={boardViewMode}
                   onChange={e => setBoardViewMode(e.target.value as 'active' | 'completed' | 'all')}
                   className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-indigo-500/40 text-[var(--color-text)] text-[11px] font-semibold shrink-0 cursor-pointer"
@@ -997,7 +1130,7 @@ export const PlanningBoard: React.FC = () => {
                   <option value="style_buyer_change">Colour: style & buyer change</option>
                   <option value="process_route">Colour: process route</option>
                   <option value="style">Colour: style-wise</option>
-                  <option value="order">Colour: order-wise (PO)</option>
+                  <option value="ob_covered_status">Colour: OB covered status</option>
                   <option value="present_status">Colour: present status</option>
                   <option value="buyer">Colour: buyer-wise</option>
                   <option value="etd_risk">Colour: ETD risk</option>
@@ -1176,40 +1309,72 @@ export const PlanningBoard: React.FC = () => {
               </div>
 
               <div className="flex flex-col">
-                {/* Top Month Header Band */}
-                <div className="flex bg-[#f1f5f9] border-b border-slate-300 dark:border-slate-700 h-[20px]">
+                {/* Top Month Header Band (Full-Year Auto Calendar, Current Month Highlighted) */}
+                <div className="flex bg-[#f1f5f9] dark:bg-[var(--color-surface-2)] border-b border-slate-300 dark:border-slate-700 h-[22px]">
                   {timelineMonths.map(month => (
                     <div
                       key={month.key}
+                      onClick={() => {
+                        if (scrollContainerRef.current) {
+                          scrollContainerRef.current.scrollTo({
+                            left: month.startIdx * dayPx,
+                            behavior: 'smooth'
+                          });
+                        }
+                      }}
+                      title={`${month.label} (${month.count} working days) — Click to focus month in front view`}
                       style={{ width: `${month.count * dayPx}px` }}
-                      className="shrink-0 px-2 flex items-center border-r border-slate-300 text-[10px] font-extrabold tracking-wider uppercase text-slate-900 whitespace-nowrap overflow-hidden leading-none"
+                      className={`shrink-0 px-2 flex items-center justify-between border-r border-slate-300 dark:border-slate-700 text-[10px] font-extrabold tracking-wider uppercase whitespace-nowrap overflow-hidden leading-none cursor-pointer transition-colors ${
+                        month.isCurrentMonth
+                          ? 'bg-sky-500/20 text-sky-900 dark:bg-sky-500/25 dark:text-sky-200 border-b-2 border-b-sky-500'
+                          : 'text-slate-900 dark:text-[var(--color-text)] hover:bg-slate-200/80 dark:hover:bg-[var(--color-surface-3)]'
+                      }`}
                     >
-                      {month.label}
+                      <span className="sticky left-[248px] inline-flex items-center gap-1.5">
+                        <span>{month.label}</span>
+                        {month.isCurrentMonth && (
+                          <span className="px-1 py-[1px] rounded bg-sky-600 text-white text-[8px] font-bold tracking-wider">
+                            CURRENT
+                          </span>
+                        )}
+                        <span className="text-[9px] font-mono font-semibold opacity-65">
+                          {month.count}d
+                        </span>
+                      </span>
                     </div>
                   ))}
                 </div>
 
-                {/* Day Columns Header */}
+                {/* Day Columns Header (Dynamic per View Scale & Current Month) */}
                 <div className="flex bg-[var(--color-surface)] flex-1">
                   {timelineDays.map(day => (
                     <div
                       key={day.dateStr}
                       style={{ width: `${dayPx}px` }}
+                      title={`${formatFullDateUtc(day.dateStr)} (${day.dayOfWeek}) · Week ${day.weekNo}`}
                       className={`shrink-0 py-0.5 px-0.5 text-center border-r border-[var(--color-border)] flex flex-col items-center justify-center relative ${
                         day.isToday
                           ? 'bg-rose-500/15 dark:bg-[#23121a] text-rose-600 dark:text-rose-400'
                           : day.isSaturday
                           ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
-                          : 'text-[var(--color-text)]'
+                          : day.isCurrentMonth
+                          ? 'bg-sky-500/[0.03] text-[var(--color-text)]'
+                          : 'text-[var(--color-text-muted)]'
                       }`}
                     >
-                      {day.isToday && (
+                      {day.isToday ? (
                         <span className="bg-rose-500 text-white text-[8px] font-extrabold uppercase px-1.5 py-[1px] rounded-full leading-none tracking-wider">
                           TODAY
                         </span>
-                      )}
+                      ) : timeScale !== 'monthly' && day.isWeekStart ? (
+                        <span className="text-[8px] font-mono font-semibold text-sky-600/80 dark:text-sky-400/80 leading-none">
+                          W{day.weekNo}
+                        </span>
+                      ) : null}
                       <div className={`text-[11px] font-bold font-mono leading-tight ${day.isToday ? 'text-rose-500 dark:text-white' : ''}`}>
-                        {day.dayNum}
+                        {day.isMonthFirstWorkingDay && timeScale !== 'monthly'
+                          ? `${day.dayNum} ${day.monthShort}`
+                          : day.dayNum}
                       </div>
                       <div className={`text-[9px] leading-none ${
                         day.isToday
@@ -1218,7 +1383,9 @@ export const PlanningBoard: React.FC = () => {
                           ? 'text-sky-600 dark:text-sky-400 font-bold'
                           : 'text-[var(--color-text-muted)]'
                       }`}>
-                        {day.dayOfWeek}
+                        {timeScale === 'daily'
+                          ? `${day.dayOfWeek} · ${day.monthShort}`
+                          : day.dayOfWeek}
                       </div>
                     </div>
                   ))}
@@ -1264,7 +1431,13 @@ export const PlanningBoard: React.FC = () => {
                 });
 
                 const activeLanesCount = trackView === 'single' ? (cardsWithRange.length > 0 ? 1 : 0) : laneEnds.length;
-                const rowHeightPx = Math.max(82, Math.max(1, activeLanesCount) * 68 + 14);
+                const lanesForHeight = Math.max(1, activeLanesCount);
+                const rowHeightPx =
+                  lanesForHeight === 1
+                    ? rowMetrics.singleLaneRowPx
+                    : rowMetrics.topOffsetPx * 2 +
+                      lanesForHeight * rowMetrics.cardHeightPx +
+                      (lanesForHeight - 1) * rowMetrics.laneGapPx;
                 const isLineConflicted = conflicts.some(c => c.lineId === line.id);
 
                 return (
@@ -1273,48 +1446,59 @@ export const PlanningBoard: React.FC = () => {
                     style={{ minHeight: `${rowHeightPx}px` }}
                     className="flex hover:bg-[var(--color-surface-2)]/30"
                   >
-                    <div className="w-[240px] shrink-0 sticky left-0 z-20 bg-[var(--color-surface)] border-r border-[var(--color-border)] px-3 py-2 flex flex-col justify-center gap-1.5">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="w-[240px] shrink-0 sticky left-0 z-20 bg-[var(--color-surface)] border-r border-[var(--color-border)] px-2.5 py-1 flex flex-col justify-center gap-0.5">
+                      {/* Row 1: Line Identity + Total Planned Qty */}
+                      <div className="flex items-center justify-between gap-1.5 leading-tight">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="w-5 h-5 rounded bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[10px] font-bold font-mono flex items-center justify-center shrink-0">
+                          <span className="w-4 h-4 rounded bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[9px] font-bold font-mono flex items-center justify-center shrink-0">
                             {lineIndex + 1}
                           </span>
-                          <span className="font-bold text-xs text-[var(--color-text)] truncate">
-                            {line.lineNo}
+                          <span className="font-bold text-[11px] text-[var(--color-text)] truncate">
+                            Line {line.lineNo}
                           </span>
                           {line.isMerged && (
-                            <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-purple-500/15 text-purple-500 border border-purple-500/30 shrink-0">
+                            <span className="text-[8.5px] font-bold px-1 rounded bg-purple-500/15 text-purple-500 border border-purple-500/30 leading-tight shrink-0">
                               Merged
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text-muted)] font-mono whitespace-nowrap">
-                          {lineCards.length} {lineCards.length === 1 ? 'order' : 'orders'}
+                        <span
+                          title={`Total planned: ${totalLineQty.toLocaleString()} pcs`}
+                          className="font-mono font-bold text-[10px] tabular-nums text-[var(--color-text)] whitespace-nowrap shrink-0"
+                        >
+                          {totalLineQty.toLocaleString()} <span className="text-[9px] font-normal text-[var(--color-text-muted)]">pcs</span>
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-[var(--color-text-muted)]">Total planned</span>
-                        <span className="font-mono font-bold text-[10px] px-2 py-0.5 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)]">
-                          {totalLineQty.toLocaleString()} pcs
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-1">
-                        {activeLanesCount > 0 ? (
-                          <div className={`flex-1 flex items-center justify-between text-[10px] rounded px-2 py-0.5 border ${
-                            isLineConflicted
-                              ? 'bg-amber-500/10 border-amber-500/35 text-amber-500'
-                              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
-                          }`}>
-                            <span className="text-[var(--color-text-muted)]">Tracks</span>
-                            <span className="font-semibold">
+                      {/* Row 2: Compact Orders · Manpower · Lanes / Idle · Reset Auto */}
+                      <div className="flex items-center justify-between gap-1.5 leading-tight text-[9.5px]">
+                        <div className="flex items-center gap-1.5 min-w-0 text-[var(--color-text-muted)] font-mono truncate">
+                          <span className="whitespace-nowrap">
+                            {lineCards.length} {lineCards.length === 1 ? 'ord' : 'ords'}
+                          </span>
+                          <span className="opacity-45">·</span>
+                          <span className="whitespace-nowrap">{line.manpower} MP</span>
+                          <span className="opacity-45">·</span>
+                          {activeLanesCount > 0 ? (
+                            <span
+                              title={`Tracks: ${activeLanesCount} ${activeLanesCount === 1 ? 'lane' : 'lanes'}`}
+                              className={`inline-flex items-center gap-1 font-sans font-semibold whitespace-nowrap ${
+                                isLineConflicted
+                                  ? 'text-amber-500'
+                                  : 'text-emerald-600 dark:text-emerald-400'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  isLineConflicted ? 'bg-amber-500' : 'bg-emerald-500'
+                                }`}
+                              />
                               {activeLanesCount} {activeLanesCount === 1 ? 'lane' : 'lanes'}
                             </span>
-                          </div>
-                        ) : (
-                          <span className="text-[10px] text-[var(--color-text-muted)]">Idle</span>
-                        )}
+                          ) : (
+                            <span className="font-sans text-[var(--color-text-muted)]">Idle</span>
+                          )}
+                        </div>
 
                         {lineHasOverrides && isAdmin && (
                           confirmResetLineId === line.id ? (
@@ -1325,14 +1509,14 @@ export const PlanningBoard: React.FC = () => {
                                   resetLineToAuto(line.id);
                                   setConfirmResetLineId(null);
                                 }}
-                                className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[9px] font-bold cursor-pointer"
+                                className="px-1.5 py-[1px] rounded bg-amber-600 text-white text-[8.5px] font-bold leading-tight cursor-pointer"
                               >
                                 Confirm
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmResetLineId(null)}
-                                className="px-1 py-0.5 rounded bg-[var(--color-surface-2)] text-[var(--color-text-muted)] text-[9px] cursor-pointer"
+                                className="px-1 py-[1px] rounded bg-[var(--color-surface-2)] text-[var(--color-text-muted)] text-[8.5px] leading-tight cursor-pointer"
                               >
                                 ✕
                               </button>
@@ -1342,10 +1526,10 @@ export const PlanningBoard: React.FC = () => {
                               type="button"
                               onClick={() => setConfirmResetLineId(line.id)}
                               title="Reset all manual overrides on this line back to Auto"
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-[9px] font-bold hover:bg-amber-500/25 shrink-0 cursor-pointer"
+                              className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-[8.5px] font-bold leading-tight hover:bg-amber-500/25 shrink-0 cursor-pointer"
                             >
                               <RotateCcw className="w-2.5 h-2.5" />
-                              <span>Reset Auto</span>
+                              <span>Auto</span>
                             </button>
                           )
                         )}
@@ -1442,12 +1626,12 @@ export const PlanningBoard: React.FC = () => {
                             style={{
                               left: `${placement.left}px`,
                               width: `${placement.width}px`,
-                              top: `${7 + laneIdx * 68}px`,
-                              height: '60px'
+                              top: `${rowMetrics.topOffsetPx + laneIdx * rowMetrics.laneStepPx}px`,
+                              height: `${rowMetrics.cardHeightPx}px`
                             }}
-                            className={`absolute z-10 rounded-lg border px-2.5 py-1.5 flex flex-col justify-between cursor-pointer hover:brightness-110 hover:z-30 transition-all overflow-hidden shadow-md ${theme.card}`}
+                            className={`absolute z-10 rounded-md border px-2 py-0.5 flex flex-col justify-between cursor-pointer hover:brightness-110 hover:z-30 transition-all overflow-hidden shadow-sm ${theme.card}`}
                           >
-                            <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <div className="flex items-center justify-between gap-1 min-w-0 leading-none">
                               <div className="flex items-center gap-1 min-w-0">
                                 {isAdmin && (
                                   <button
@@ -1461,19 +1645,19 @@ export const PlanningBoard: React.FC = () => {
                                       setMoveReason(OVERRIDE_REASONS[0]);
                                     }}
                                     title="Move order to another line or start date"
-                                    className="bg-[#090f1c] hover:bg-slate-800 text-slate-200 text-[10px] font-medium px-1.5 py-0.5 rounded border border-slate-700/80 flex items-center gap-0.5 shrink-0 cursor-pointer"
+                                    className="bg-[#090f1c] hover:bg-slate-800 text-slate-200 text-[9px] font-medium px-1 py-[1px] rounded border border-slate-700/80 flex items-center gap-0.5 shrink-0 cursor-pointer"
                                   >
                                     <GripVertical className="w-2.5 h-2.5 text-slate-400" />
                                     <span>Move</span>
                                   </button>
                                 )}
-                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${theme.badge}`}>
+                                <span className={`text-[9px] font-bold px-1 py-[1px] rounded shrink-0 ${theme.badge}`}>
                                   P{card.priority ?? cardIdx + 1}
                                 </span>
-                                <span className="text-[10px] font-bold bg-[#090f1c] border border-slate-700/80 text-white px-1.5 py-0.5 rounded shrink-0">
+                                <span className="text-[9px] font-bold bg-[#090f1c] border border-slate-700/80 text-white px-1 py-[1px] rounded shrink-0">
                                   {getBuyerShort(card.buyer)}
                                 </span>
-                                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${getRouteBadgeClass(card.route)}`}>
+                                <span className={`text-[8.5px] font-bold px-1 py-[1px] rounded border shrink-0 ${getRouteBadgeClass(card.route)}`}>
                                   {routeLabel}
                                 </span>
                                 {(() => {
@@ -1498,7 +1682,7 @@ export const PlanningBoard: React.FC = () => {
                                           ? `OB Available (Rev ${snap?.ob.revision}) — Click to view Operation Bulletin`
                                           : `OB Pending for Style ${card.style} — Click to create Operation Bulletin`
                                       }
-                                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 cursor-pointer transition-colors ${
+                                      className={`text-[8.5px] font-bold px-1 py-[1px] rounded border shrink-0 cursor-pointer transition-colors ${
                                         obAvail
                                           ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200 hover:bg-emerald-500/40'
                                           : 'bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/35'
@@ -1511,35 +1695,35 @@ export const PlanningBoard: React.FC = () => {
                                 {isManual && (
                                   <span
                                     title="Contains manual planner override(s)"
-                                    className="text-[9px] font-extrabold px-1 py-0.5 rounded bg-amber-400 text-slate-950 shrink-0"
+                                    className="text-[8.5px] font-extrabold px-1 py-[1px] rounded bg-amber-400 text-slate-950 shrink-0"
                                   >
                                     M
                                   </span>
                                 )}
-                                <span className="text-[10px] bg-[#090f1c] border border-slate-700/80 px-1.5 py-0.5 rounded text-slate-200 truncate">
+                                <span className="text-[9px] bg-[#090f1c] border border-slate-700/80 px-1 py-[1px] rounded text-slate-200 truncate">
                                   {card.item || card.style}
                                 </span>
                               </div>
 
-                              <div className="flex items-center gap-1.5 shrink-0 bg-[#090f1c]/95 border border-slate-700/80 rounded-md px-2 py-0.5">
+                              <div className="flex items-center gap-1 shrink-0 bg-[#090f1c]/95 border border-slate-700/80 rounded px-1.5 py-[1px]">
                                 <span className={`w-1.5 h-1.5 rounded-full ${theme.dot}`} />
-                                <span className="text-[11px] font-bold font-mono text-white">
+                                <span className="text-[10px] font-bold font-mono text-white">
                                   {range.totalQty.toLocaleString()} pcs
                                 </span>
                               </div>
                             </div>
 
-                            <div className="flex items-center justify-between gap-1.5 min-w-0 text-[10px]">
-                              <span className="bg-[#090f1c] border border-slate-700/80 text-slate-100 font-semibold font-mono px-2 py-0.5 rounded truncate max-w-[130px]">
+                            <div className="flex items-center justify-between gap-1 min-w-0 text-[9px] leading-none">
+                              <span className="bg-[#090f1c] border border-slate-700/80 text-slate-100 font-semibold font-mono px-1.5 py-[1px] rounded truncate max-w-[130px]">
                                 ERP: {erpDisplay}
                               </span>
 
                               <div className="flex items-center gap-1 shrink-0">
-                                <span className="bg-[#0d2824] border border-emerald-500/45 text-emerald-300 font-mono px-1.5 py-0.2 rounded hidden sm:inline">
+                                <span className="bg-[#0d2824] border border-emerald-500/45 text-emerald-300 font-mono px-1 py-[1px] rounded hidden sm:inline">
                                   {formatShortDateUtc(range.startDate)}
                                 </span>
                                 <span className="text-slate-400 hidden sm:inline">→</span>
-                                <span className="bg-[#2a151c] border border-rose-500/45 text-rose-300 font-mono px-1.5 py-0.2 rounded hidden sm:inline">
+                                <span className="bg-[#2a151c] border border-rose-500/45 text-rose-300 font-mono px-1 py-[1px] rounded hidden sm:inline">
                                   {formatShortDateUtc(range.endDate)}
                                 </span>
                                 <span className="text-slate-300 font-mono hidden md:inline">
@@ -1547,7 +1731,7 @@ export const PlanningBoard: React.FC = () => {
                                 </span>
                                 <span
                                   title="Formula Day Target = ROUND((Ops + Helpers) × Hours × 60 × Eff% ÷ SMV)"
-                                  className="bg-[#090f1c] border border-slate-700/80 text-sky-300 font-mono font-semibold px-1.5 py-0.2 rounded hidden lg:inline"
+                                  className="bg-[#090f1c] border border-slate-700/80 text-sky-300 font-mono font-semibold px-1 py-[1px] rounded hidden lg:inline"
                                 >
                                   {dayTargetVal.toLocaleString()} pcs/d
                                 </span>
@@ -1560,7 +1744,7 @@ export const PlanningBoard: React.FC = () => {
                                       setSplitCard(card);
                                       setIsSplitModalOpen(true);
                                     }}
-                                    className="bg-[#090f1c] hover:bg-slate-800 border border-slate-600/80 text-white font-semibold px-1.5 py-0.2 rounded flex items-center gap-0.5 cursor-pointer"
+                                    className="bg-[#090f1c] hover:bg-slate-800 border border-slate-600/80 text-white font-semibold px-1 py-[1px] rounded flex items-center gap-0.5 cursor-pointer"
                                   >
                                     <Scissors className="w-2.5 h-2.5" />
                                     <span>Split</span>

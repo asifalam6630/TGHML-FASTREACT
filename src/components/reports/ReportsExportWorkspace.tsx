@@ -20,7 +20,6 @@ import {
   isWorkingDay
 } from '../../utils/planningEngine';
 import {
-  BarChart3,
   FileSpreadsheet,
   Download,
   Printer,
@@ -408,26 +407,44 @@ export const ReportsExportWorkspace: React.FC = () => {
   };
 
   return (
-    <div className="w-full flex flex-col gap-4 p-4 bg-[var(--color-bg)] text-[var(--color-text)] min-h-[calc(100vh-96px)]">
-      {/* Header */}
-      <div className="bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-bold text-[var(--color-text)] flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-indigo-500" />
-            <span>Reports, Turag Day-Wise Grid &amp; FRP Export Center</span>
-          </h2>
-          <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-            Inspect day-wise Factory/Unit/Line grids, export FRP timelines to Excel, and audit plan exceptions
-          </p>
+    <div className="w-full flex flex-col gap-2.5 p-3 bg-[var(--color-bg)] text-[var(--color-text)] min-h-[calc(100vh-96px)]">
+      {/* Unified Report Tabs & Export Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 p-1.5 bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] shadow-2xs text-xs font-semibold">
+        <div className="flex flex-wrap items-center gap-1 flex-1 min-w-0">
+          {[
+            { id: 'day_grid' as ReportTab, label: 'Master Schedule', icon: <Table2 className="w-3.5 h-3.5 shrink-0" /> },
+            { id: 'frp_timeline' as ReportTab, label: 'FRP Process Timeline', icon: <Layers className="w-3.5 h-3.5 shrink-0" /> },
+            {
+              id: 'exceptions' as ReportTab,
+              label: `Exceptions (${exceptions.length})`,
+              icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+            },
+            { id: 'schedule' as ReportTab, label: 'Master Schedule', icon: null },
+            { id: 'buyer_summary' as ReportTab, label: 'Buyer Summary', icon: null },
+            { id: 'line_workload' as ReportTab, label: 'Line Workload', icon: null }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setReportType(tab.id)}
+              className={`py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                reportType === tab.id
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+          ))}
         </div>
 
-        {/* Export Buttons */}
-        <div className="flex items-center gap-2">
+        {/* Export & Print Buttons beside Line Workload */}
+        <div className="flex items-center gap-1.5 shrink-0 ml-auto pl-1.5 border-l border-[var(--color-border)]">
           <button
             onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap transition-colors cursor-pointer"
           >
-            <FileSpreadsheet className="w-4 h-4" />
+            <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
             <span>
               {reportType === 'day_grid'
                 ? 'Export Day-Wise Grid (.xlsx)'
@@ -439,49 +456,20 @@ export const ReportsExportWorkspace: React.FC = () => {
 
           <button
             onClick={handleExportCSV}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--color-text)] bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg hover:bg-[var(--color-surface-3)] transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[var(--color-text)] bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg hover:bg-[var(--color-surface-3)] whitespace-nowrap transition-colors cursor-pointer"
           >
-            <Download className="w-4 h-4 text-sky-500" />
+            <Download className="w-3.5 h-3.5 text-sky-500 shrink-0" />
             <span>Export CSV</span>
           </button>
 
           <button
             onClick={() => window.print()}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--color-text)] bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg hover:bg-[var(--color-surface-3)] transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[var(--color-text)] bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg hover:bg-[var(--color-surface-3)] whitespace-nowrap transition-colors cursor-pointer"
           >
-            <Printer className="w-4 h-4 text-[var(--color-text-muted)]" />
+            <Printer className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" />
             <span>Print</span>
           </button>
         </div>
-      </div>
-
-      {/* Report Selection Tabs */}
-      <div className="flex flex-wrap gap-1.5 p-1 bg-[var(--color-surface)] rounded-xl border border-[var(--color-border)] text-xs font-semibold">
-        {[
-          { id: 'day_grid' as ReportTab, label: 'Day-Wise Plan Grid', icon: <Table2 className="w-3.5 h-3.5" /> },
-          { id: 'frp_timeline' as ReportTab, label: 'FRP Process Timeline', icon: <Layers className="w-3.5 h-3.5" /> },
-          {
-            id: 'exceptions' as ReportTab,
-            label: `Exceptions (${exceptions.length})`,
-            icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
-          },
-          { id: 'schedule' as ReportTab, label: 'Master Schedule', icon: null },
-          { id: 'buyer_summary' as ReportTab, label: 'Buyer Summary', icon: null },
-          { id: 'line_workload' as ReportTab, label: 'Line Workload', icon: null }
-        ].map(tab => (
-          <button
-            key={tab.id}
-            onClick={() => setReportType(tab.id)}
-            className={`flex-1 min-w-[130px] py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-              reportType === tab.id
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            {tab.icon}
-            <span>{tab.label}</span>
-          </button>
-        ))}
       </div>
 
       {/* Report Content Container */}

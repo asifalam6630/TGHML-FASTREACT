@@ -25,7 +25,7 @@ export type TimeScale = 'monthly' | 'weekly' | 'daily';
 
 export type CardColorMode =
   | 'style'
-  | 'order'
+  | 'ob_covered_status'
   | 'style_buyer_change'
   | 'present_status'
   | 'buyer'

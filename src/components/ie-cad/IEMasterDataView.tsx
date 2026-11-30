@@ -1,41 +1,30 @@
 import React, { useMemo, useState } from 'react';
 import {
   IECadStoreState,
-  IEChassis,
   IEMachine,
   IEMachineAlias,
   IEOperation,
   IESettings
 } from '../../types/ieCad';
 import {
-  parseIECadWorkbook,
-  ParsedWorkbookPreview
-} from '../../utils/ieCadExcel';
-import {
   Plus,
   Search,
   AlertTriangle,
-  Upload,
-  CheckCircle2,
-  RotateCcw,
-  Trash2,
-  Edit3,
-  Check
+  Trash2
 } from 'lucide-react';
 
 export type MasterDataSubTab =
   | 'operations'
   | 'machines'
   | 'aliases'
-  | 'settings'
-  | 'excel_import';
+  | 'settings';
 
 interface IEMasterDataViewProps {
   state: IECadStoreState;
   actorName: string;
   initialSubTab?: MasterDataSubTab;
   onUpdateState: (updater: (prev: IECadStoreState) => IECadStoreState) => void;
-  onResetToSeed: () => Promise<void>;
+  onResetToSeed?: () => Promise<void>;
   onOpenStyleWorkspace?: (styleId: string) => void;
 }
 
@@ -48,8 +37,7 @@ export const IEMasterDataView: React.FC<IEMasterDataViewProps> = ({
   state,
   actorName,
   initialSubTab = 'operations',
-  onUpdateState,
-  onResetToSeed
+  onUpdateState
 }) => {
   const [subTab, setSubTab] = useState<MasterDataSubTab>(initialSubTab);
   const [searchQuery, setSearchQuery] = useState('');
@@ -85,13 +73,6 @@ export const IEMasterDataView: React.FC<IEMasterDataViewProps> = ({
   const [aliasOpCode, setAliasOpCode] = useState('');
   const [aliasThreadCode, setAliasThreadCode] = useState('');
   const [aliasNote, setAliasNote] = useState('');
-
-  // Excel import preview state
-  const [importPreview, setImportPreview] = useState<ParsedWorkbookPreview | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [importSuccess, setImportSuccess] = useState<string | null>(null);
-  const [isParsingExcel, setIsParsingExcel] = useState(false);
-  const [confirmSeedReset, setConfirmSeedReset] = useState(false);
 
   // Detect duplicate titles across Operations Master
   const duplicateTitleSet = useMemo(() => {
@@ -331,97 +312,11 @@ export const IEMasterDataView: React.FC<IEMasterDataViewProps> = ({
     }));
   };
 
-  // --- Handlers: Excel Workbook Import ---
-  const handleExcelFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImportError(null);
-    setImportSuccess(null);
-    setIsParsingExcel(true);
-    try {
-      const parsed = await parseIECadWorkbook(file, actorName);
-      setImportPreview(parsed);
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Failed to read Excel workbook.');
-      setImportPreview(null);
-    } finally {
-      setIsParsingExcel(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleSelectConflictOption = (code: string, selectedIndex: number) => {
-    if (!importPreview) return;
-    setImportPreview({
-      ...importPreview,
-      duplicateMachineConflicts: importPreview.duplicateMachineConflicts.map(c =>
-        c.code === code ? { ...c, selectedIndex } : c
-      )
-    });
-  };
-
-  const handleCommitImport = () => {
-    if (!importPreview) return;
-
-    // Apply user's duplicate machine conflict picks
-    const resolvedMachines = importPreview.machines.map(m => {
-      const conflict = importPreview.duplicateMachineConflicts.find(c => c.code === m.code);
-      if (!conflict) return m;
-      const chosen = conflict.options[conflict.selectedIndex] || conflict.options[0];
-      return {
-        ...m,
-        rpm: chosen.rpm || m.rpm,
-        ppPerCm: chosen.ppPerCm,
-        nyPerCm: chosen.nyPerCm
-      };
-    });
-
-    onUpdateState(prev => {
-      const mergeUniqueStr = (a: string[], b: string[]) =>
-        Array.from(new Set([...a, ...b].map(x => x.trim()).filter(Boolean)));
-
-      // Upsert machines by code
-      const machineMap = new Map<string, IEMachine>();
-      prev.machines.forEach(m => machineMap.set(m.code.trim().toUpperCase(), m));
-      resolvedMachines.forEach(m => machineMap.set(m.code.trim().toUpperCase(), m));
-
-      // Upsert chassis by name
-      const chassisMap = new Map<string, IEChassis>();
-      prev.chassisList.forEach(c => chassisMap.set(c.name.trim().toUpperCase(), c));
-      importPreview.chassis.forEach(c => chassisMap.set(c.name.trim().toUpperCase(), c));
-
-      return {
-        ...prev,
-        chassisList: Array.from(chassisMap.values()),
-        machines: Array.from(machineMap.values()).sort((a, b) => a.code.localeCompare(b.code)),
-        operations:
-          importPreview.operations.length > 0 ? importPreview.operations : prev.operations,
-        lookups: {
-          buyers: mergeUniqueStr(prev.lookups.buyers, importPreview.buyers),
-          productTypes: mergeUniqueStr(prev.lookups.productTypes, importPreview.productTypes),
-          layoutByUsers: mergeUniqueStr(prev.lookups.layoutByUsers, importPreview.layoutByUsers),
-          units: prev.lookups.units,
-          costingBases: mergeUniqueStr(prev.lookups.costingBases, importPreview.costingBases),
-          qtyEfficiencyBands:
-            importPreview.qtyEfficiencyBands.length > 0
-              ? importPreview.qtyEfficiencyBands
-              : prev.lookups.qtyEfficiencyBands
-        }
-      };
-    });
-
-    setImportSuccess(
-      `Imported ${importPreview.operations.length} operations, ${resolvedMachines.length} machines, and ${importPreview.chassis.length} chassis from ${importPreview.fileName}.`
-    );
-    setImportPreview(null);
-  };
-
   const subTabs: { id: MasterDataSubTab; label: string; count?: number }[] = [
     { id: 'operations', label: 'Operations (GSD)', count: state.operations.length },
     { id: 'machines', label: 'Machines & Rates', count: state.machines.length },
     { id: 'aliases', label: 'Machine Aliases', count: state.machineAliases.length },
-    { id: 'settings', label: 'Settings' },
-    { id: 'excel_import', label: 'Import from Excel' }
+    { id: 'settings', label: 'Settings' }
   ];
 
   return (
@@ -1060,183 +955,6 @@ export const IEMasterDataView: React.FC<IEMasterDataViewProps> = ({
               />
               <span>Enable cone conversion display by default on new Thread Consumption sheets</span>
             </label>
-          </div>
-        </div>
-      )}
-
-      {/* ================= EXCEL IMPORT (.XLSM / .XLSX) ================= */}
-      {subTab === 'excel_import' && (
-        <div className="space-y-4">
-          <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h3 className="text-sm font-bold text-[var(--color-text)]">
-                  Import Master Data from LAYOUT_FORMET_V4.xlsm
-                </h3>
-                <p className="text-xs text-[var(--color-text-muted)] mt-1">
-                  Reads <code>Data</code> (Chassis, Machines &amp; RPM, Thread PP/NY rates, Lookups, Qty→Efficiency bands) and{' '}
-                  <code>Operation Data</code> (all 13 columns). Automatically ignores broken defined names (<code>sasas</code>, <code>SH</code>, <code>ss</code>) and prompts to resolve duplicate machine keys (such as <code>SNCH</code>).
-                </p>
-              </div>
-              <label className="inline-flex items-center gap-2 px-4 py-2 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer shrink-0">
-                <Upload className="w-4 h-4" />
-                <span>{isParsingExcel ? 'Reading Workbook...' : 'Select .xlsm / .xlsx File'}</span>
-                <input
-                  type="file"
-                  accept=".xlsm,.xlsx,.xls"
-                  onChange={handleExcelFileSelect}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {importError && (
-              <div className="px-3 py-2 rounded border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs">
-                {importError}
-              </div>
-            )}
-
-            {importSuccess && (
-              <div className="px-3 py-2 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{importSuccess}</span>
-              </div>
-            )}
-
-            {importPreview && (
-              <div className="pt-4 border-t border-[var(--color-border)] space-y-4">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="p-3 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)]">
-                    <div className="text-[var(--color-text-muted)]">Operations Parsed</div>
-                    <div className="text-lg font-bold font-mono tabular-nums mt-0.5">
-                      {importPreview.operations.length}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)]">
-                    <div className="text-[var(--color-text-muted)]">Machines Parsed</div>
-                    <div className="text-lg font-bold font-mono tabular-nums mt-0.5">
-                      {importPreview.machines.length}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)]">
-                    <div className="text-[var(--color-text-muted)]">Chassis Parsed</div>
-                    <div className="text-lg font-bold font-mono tabular-nums mt-0.5">
-                      {importPreview.chassis.length}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)]">
-                    <div className="text-[var(--color-text-muted)]">Sheets Detected</div>
-                    <div className="text-xs font-mono font-semibold mt-1 truncate" title={importPreview.sheetNames.join(', ')}>
-                      {importPreview.sheetNames.join(', ')}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Duplicate Machine Key Conflict Resolver (e.g., SNCH) */}
-                {importPreview.duplicateMachineConflicts.length > 0 && (
-                  <div className="p-4 rounded-lg border border-amber-500/45 bg-amber-500/10 space-y-3 text-xs">
-                    <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>
-                        Resolve Duplicate Machine Key(s) before importing ({importPreview.duplicateMachineConflicts.length})
-                      </span>
-                    </div>
-                    {importPreview.duplicateMachineConflicts.map(conflict => (
-                      <div key={conflict.code} className="space-y-1.5">
-                        <div className="font-mono font-bold text-[var(--color-text)]">
-                          Machine Code: {conflict.code}
-                        </div>
-                        <div className="space-y-1">
-                          {conflict.options.map((opt, idx) => (
-                            <label
-                              key={opt.sourceRow}
-                              className="flex items-center gap-2 p-2 rounded border border-[var(--color-border)] bg-[var(--color-surface)] cursor-pointer"
-                            >
-                              <input
-                                type="radio"
-                                name={`conflict-${conflict.code}`}
-                                checked={conflict.selectedIndex === idx}
-                                onChange={() => handleSelectConflictOption(conflict.code, idx)}
-                                className="accent-blue-600"
-                              />
-                              <span className="font-mono">{opt.label}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {importPreview.warnings.length > 0 && (
-                  <div className="text-xs space-y-1 text-[var(--color-text-muted)]">
-                    <div className="font-semibold text-[var(--color-text)]">Import Notes:</div>
-                    {importPreview.warnings.map((w, i) => (
-                      <div key={i}>· {w}</div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCommitImport}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Commit Import into Master Data</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setImportPreview(null)}
-                    className="px-3 py-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] text-xs font-medium cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Seed Data Reset Control (inline confirmation, no window.confirm) */}
-          <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div>
-              <div className="font-bold text-[var(--color-text)]">Restore Default Seed Library</div>
-              <div className="text-[var(--color-text-muted)]">
-                Resets IE &amp; CAD Master Data and restores the verified LAYOUT_FORMET_V4 HANES Touser sample bulletin.
-              </div>
-            </div>
-            {!confirmSeedReset ? (
-              <button
-                type="button"
-                onClick={() => setConfirmSeedReset(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] font-medium cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset IE &amp; CAD Data</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-amber-700 dark:text-amber-300">Confirm reset?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void onResetToSeed();
-                    setConfirmSeedReset(false);
-                  }}
-                  className="px-2.5 py-1 rounded bg-amber-600 text-white font-semibold cursor-pointer"
-                >
-                  Yes, Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmSeedReset(false)}
-                  className="px-2.5 py-1 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}

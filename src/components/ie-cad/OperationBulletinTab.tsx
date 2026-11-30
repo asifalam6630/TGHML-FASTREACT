@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Style } from '../../types';
 import {
   IEChassis,
@@ -17,8 +17,8 @@ import {
 import { OBCalculationResult } from '../../calc/ob';
 import {
   getLearningProfileForComplexity,
+  getRowAssignedOperators,
   getSkillMatrixOperatorsForOperationRow,
-  pickBestSkillMatrixOperatorForRow,
   RowSkillMatrixOperatorOption
 } from '../../calc/learningCurve';
 import { getSkillBadgeClasses } from './OperatorSkillMatrixTab';
@@ -88,93 +88,6 @@ const LEARNING_CURVE_DAYS = [
   { day: 9, dayLabel: 'Day-9', effPct: 95 },
   { day: 10, dayLabel: 'Day-10', effPct: 100 }
 ] as const;
-
-interface AssignedOperatorEntry {
-  id?: string;
-  name: string;
-}
-
-function getRowAssignedOperators(
-  row: OBOperationRow,
-  operators: OperatorMaster[]
-): AssignedOperatorEntry[] {
-  const entries: AssignedOperatorEntry[] = [];
-  const seenKeys = new Set<string>();
-
-  const pushUnique = (id: string | undefined, name: string | undefined) => {
-    const cleanId = (id || '').trim() || undefined;
-    let cleanName = (name || '').trim();
-    let resolvedId = cleanId;
-
-    if (resolvedId && !cleanName) {
-      const matched = operators.find(o => o.id === resolvedId);
-      if (matched) cleanName = matched.name;
-    } else if (!resolvedId && cleanName) {
-      const matched = operators.find(
-        o => o.name.trim().toLowerCase() === cleanName.toLowerCase()
-      );
-      if (matched) {
-        resolvedId = matched.id;
-        cleanName = matched.name;
-      }
-    }
-
-    if (!resolvedId && !cleanName) return;
-    const dedupeKey = resolvedId ? `id:${resolvedId}` : `name:${cleanName.toLowerCase()}`;
-    if (seenKeys.has(dedupeKey)) return;
-    seenKeys.add(dedupeKey);
-    entries.push({ id: resolvedId, name: cleanName || resolvedId || '' });
-  };
-
-  if (Array.isArray(row.assignedOperatorIds) || Array.isArray(row.operatorNames)) {
-    const ids = row.assignedOperatorIds || [];
-    const names = row.operatorNames || [];
-    const maxLen = Math.max(ids.length, names.length);
-    for (let i = 0; i < maxLen; i += 1) {
-      pushUnique(ids[i], names[i]);
-    }
-    return entries;
-  }
-
-  if (row.assignedOperatorId) {
-    const matched = operators.find(o => o.id === row.assignedOperatorId);
-    pushUnique(row.assignedOperatorId, matched?.name || row.operatorName);
-    return entries;
-  }
-
-  if ((row.operatorName || '').trim()) {
-    row.operatorName!
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean)
-      .forEach(part => pushUnique(undefined, part));
-  }
-
-  return entries;
-}
-
-function buildRowOperatorPatch(entries: AssignedOperatorEntry[]): Partial<OBOperationRow> {
-  const deduped: AssignedOperatorEntry[] = [];
-  const seen = new Set<string>();
-  entries.forEach(entry => {
-    const id = entry.id?.trim() || undefined;
-    const name = entry.name.trim();
-    if (!id && !name) return;
-    const key = id ? `id:${id}` : `name:${name.toLowerCase()}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    deduped.push({ id, name: name || id || '' });
-  });
-
-  return {
-    assignedOperatorIds: deduped
-      .map(e => e.id)
-      .filter((id): id is string => Boolean(id)),
-    operatorNames: deduped.map(e => e.name),
-    assignedOperatorId: deduped[0]?.id,
-    operatorName: deduped.map(e => e.name).join(', ')
-  };
-}
 
 export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
   bulletin,
@@ -276,9 +189,7 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
       .slice(0, 40);
   }, [activeOperations, opSearchQuery]);
 
-  const autoPopulatedBulletinIdsRef = useRef<Set<string>>(new Set());
-
-  // Precompute Skill Matrix operator options per operation row (filtered & ranked by operation, machine, skill level)
+  // Precompute Skill Matrix operator metadata per operation row for read-only display badges
   const rowOperatorOptionsMap = useMemo(() => {
     const map = new Map<string, RowSkillMatrixOperatorOption[]>();
     if (operators.length === 0) return map;
@@ -306,65 +217,9 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
     return map;
   }, [bulletin.operations, operators, skillAssessments, machineAliases]);
 
-  // Auto-populate unassigned operation rows once per bulletin load based on Skill Matrix expertise & required skill level
-  useEffect(() => {
-    if (readOnly || operators.length === 0 || bulletin.operations.length === 0) return;
-    if (autoPopulatedBulletinIdsRef.current.has(bulletin.id)) return;
-    autoPopulatedBulletinIdsRef.current.add(bulletin.id);
-
-    const hasUnassigned = bulletin.operations.some(
-      r => getRowAssignedOperators(r, operators).length === 0
-    );
-    if (!hasUnassigned) return;
-
-    const usedOperatorIds = new Set<string>();
-    bulletin.operations.forEach(r => {
-      getRowAssignedOperators(r, operators).forEach(entry => {
-        if (entry.id) usedOperatorIds.add(entry.id);
-      });
-    });
-
-    let changed = false;
-    const nextRows = bulletin.operations.map(row => {
-      if (getRowAssignedOperators(row, operators).length > 0) {
-        return row;
-      }
-      const best = pickBestSkillMatrixOperatorForRow({
-        row,
-        operators,
-        assessments: skillAssessments,
-        machineAliases,
-        otherAssignedOperatorIds: usedOperatorIds
-      });
-      if (!best) return row;
-      usedOperatorIds.add(best.operator.id);
-      changed = true;
-      return {
-        ...row,
-        ...buildRowOperatorPatch([{ id: best.operator.id, name: best.operator.name }])
-      };
-    });
-
-    if (changed) {
-      onUpdateOperations(nextRows);
-    }
-  }, [bulletin.id, bulletin.operations, operators, skillAssessments, machineAliases, readOnly, onUpdateOperations]);
-
-  const getOtherAssignedOperatorIds = (excludeRowId?: string): Set<string> => {
-    const ids = new Set<string>();
-    bulletin.operations.forEach(r => {
-      if (r.id !== excludeRowId) {
-        getRowAssignedOperators(r, operators).forEach(entry => {
-          if (entry.id) ids.add(entry.id);
-        });
-      }
-    });
-    return ids;
-  };
-
   const handleAddRow = () => {
     if (readOnly) return;
-    const baseRow: OBOperationRow = {
+    const newRow: OBOperationRow = {
       id: `oprow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       operationDescription: '',
       rfaFlag: false,
@@ -374,19 +229,6 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
       remark: '',
       requiredSkillLevel: 'L3'
     };
-    const autoPick = pickBestSkillMatrixOperatorForRow({
-      row: baseRow,
-      operators,
-      assessments: skillAssessments,
-      machineAliases,
-      otherAssignedOperatorIds: getOtherAssignedOperatorIds()
-    });
-    const newRow: OBOperationRow = autoPick
-      ? {
-          ...baseRow,
-          ...buildRowOperatorPatch([{ id: autoPick.operator.id, name: autoPick.operator.name }])
-        }
-      : baseRow;
     onUpdateOperations([...bulletin.operations, newRow]);
   };
 
@@ -397,11 +239,10 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
 
   const handleSelectMasterOperation = (rowId: string, op: IEOperation) => {
     if (readOnly) return;
-    const otherAssigned = getOtherAssignedOperatorIds(rowId);
     onUpdateOperations(
       bulletin.operations.map(r => {
         if (r.id !== rowId) return r;
-        const updated: OBOperationRow = {
+        return {
           ...r,
           operationId: op.id,
           customId: op.customId,
@@ -413,23 +254,6 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
           smvEdited: false,
           machineEdited: false
         };
-        const existingOps = getRowAssignedOperators(r, operators);
-        if (existingOps.length <= 1) {
-          const autoPick = pickBestSkillMatrixOperatorForRow({
-            row: updated,
-            operators,
-            assessments: skillAssessments,
-            machineAliases,
-            otherAssignedOperatorIds: otherAssigned
-          });
-          if (autoPick) {
-            Object.assign(
-              updated,
-              buildRowOperatorPatch([{ id: autoPick.operator.id, name: autoPick.operator.name }])
-            );
-          }
-        }
-        return updated;
       })
     );
     setOpSearchRowId(null);
@@ -438,13 +262,6 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
 
   const handleRowFieldChange = (rowId: string, patch: Partial<OBOperationRow>) => {
     if (readOnly) return;
-    const otherAssigned = getOtherAssignedOperatorIds(rowId);
-    const isExplicitOperatorPatch =
-      Object.prototype.hasOwnProperty.call(patch, 'assignedOperatorId') ||
-      Object.prototype.hasOwnProperty.call(patch, 'operatorName') ||
-      Object.prototype.hasOwnProperty.call(patch, 'assignedOperatorIds') ||
-      Object.prototype.hasOwnProperty.call(patch, 'operatorNames');
-
     onUpdateOperations(
       bulletin.operations.map(r => {
         if (r.id !== rowId) return r;
@@ -462,102 +279,9 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
           next.initialEfficiencyPct = profile.initialEfficiencyPct;
           next.targetEfficiencyPct = profile.targetEfficiencyPct;
         }
-
-        const existingAssignedCount = getRowAssignedOperators(r, operators).length;
-
-        // Auto-select matching Skill Matrix operator when skill level, machine, or operation changes (if 0 or 1 operator currently assigned)
-        const shouldAutoMatch =
-          !isExplicitOperatorPatch &&
-          existingAssignedCount <= 1 &&
-          operators.length > 0 &&
-          (patch.requiredSkillLevel !== undefined ||
-            patch.machineCode !== undefined ||
-            patch.customId !== undefined ||
-            patch.complexity !== undefined);
-
-        if (shouldAutoMatch) {
-          const autoPick = pickBestSkillMatrixOperatorForRow({
-            row: next,
-            operators,
-            assessments: skillAssessments,
-            machineAliases,
-            otherAssignedOperatorIds: otherAssigned
-          });
-          if (autoPick) {
-            Object.assign(
-              next,
-              buildRowOperatorPatch([{ id: autoPick.operator.id, name: autoPick.operator.name }])
-            );
-          }
-        } else if (
-          !isExplicitOperatorPatch &&
-          existingAssignedCount <= 1 &&
-          patch.operationDescription !== undefined &&
-          operators.length > 0
-        ) {
-          const autoPick = pickBestSkillMatrixOperatorForRow({
-            row: next,
-            operators,
-            assessments: skillAssessments,
-            machineAliases,
-            otherAssignedOperatorIds: otherAssigned
-          });
-          if (autoPick && (autoPick.operationMatched || existingAssignedCount === 0)) {
-            Object.assign(
-              next,
-              buildRowOperatorPatch([{ id: autoPick.operator.id, name: autoPick.operator.name }])
-            );
-          }
-        }
-
         return next;
       })
     );
-  };
-
-  const handleAddOperatorToRow = (rowId: string, operatorId: string) => {
-    if (readOnly || !operatorId) return;
-    const row = bulletin.operations.find(r => r.id === rowId);
-    const picked = operators.find(o => o.id === operatorId);
-    if (!row || !picked) return;
-    const current = getRowAssignedOperators(row, operators);
-    handleRowFieldChange(
-      rowId,
-      buildRowOperatorPatch([...current, { id: picked.id, name: picked.name }])
-    );
-  };
-
-  const handleRemoveOperatorFromRow = (rowId: string, removeIdx: number) => {
-    if (readOnly) return;
-    const row = bulletin.operations.find(r => r.id === rowId);
-    if (!row) return;
-    const current = getRowAssignedOperators(row, operators);
-    const next = current.filter((_, i) => i !== removeIdx);
-    handleRowFieldChange(rowId, buildRowOperatorPatch(next));
-  };
-
-  const handleAutoFillOperatorsForRow = (rowId: string, targetSlots: number) => {
-    if (readOnly) return;
-    const row = bulletin.operations.find(r => r.id === rowId);
-    if (!row) return;
-    const current = getRowAssignedOperators(row, operators);
-    if (current.length >= targetSlots) return;
-
-    const currentIds = new Set(current.map(e => e.id).filter(Boolean));
-    const rowOpts = (rowOperatorOptionsMap.get(rowId) || []).filter(
-      o => !currentIds.has(o.operator.id)
-    );
-    const prioritized = [
-      ...rowOpts.filter(o => !o.alreadyAssignedElsewhere),
-      ...rowOpts.filter(o => o.alreadyAssignedElsewhere)
-    ];
-
-    const additions = prioritized
-      .slice(0, Math.max(0, targetSlots - current.length))
-      .map(o => ({ id: o.operator.id, name: o.operator.name }));
-    if (additions.length === 0) return;
-
-    handleRowFieldChange(rowId, buildRowOperatorPatch([...current, ...additions]));
   };
 
   const handleRoundAllActualLoadings = () => {
@@ -1112,7 +836,15 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
                       <th className="py-2.5 px-2 w-16 text-right">Tgt Et%</th>
                     </>
                   )}
-                  <th className="py-2.5 px-2 min-w-[260px] border-l border-[var(--color-border)]">Operator Name(s)</th>
+                  <th
+                    className="py-2.5 px-2 min-w-[220px] border-l border-[var(--color-border)]"
+                    title="View only — synced from Operator Allocation"
+                  >
+                    Operator Name(s)
+                    <span className="ml-1 text-[10px] font-normal text-[var(--color-text-muted)]">
+                      (View Only)
+                    </span>
+                  </th>
                   <th className="py-2.5 px-2 w-20 text-center">Quality OK</th>
                   <th className="py-2.5 px-2 min-w-[110px]">Remark</th>
                   {!readOnly && <th className="py-2.5 px-2 w-9 text-center" />}
@@ -1495,207 +1227,72 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
                           {(() => {
                             const rowOpts = rowOperatorOptionsMap.get(rawRow.id) || [];
                             const assignedEntries = getRowAssignedOperators(rawRow, operators);
-                            const assignedIdsOnRow = new Set(
-                              assignedEntries.map(e => e.id).filter((id): id is string => Boolean(id))
-                            );
-                            const availableOpts = rowOpts.filter(
-                              o => !assignedIdsOnRow.has(o.operator.id)
-                            );
-
-                            const effectiveLoading =
-                              calc?.actualLoading ?? rawRow.actualLoading ?? 1;
-                            const requiredSlots = rawRow.rfaFlag
-                              ? 0
-                              : Math.max(1, Math.ceil(effectiveLoading));
-
-                            const qualifiedOpMc = availableOpts.filter(
-                              o => o.tier === 'qualified_op_machine'
-                            );
-                            const qualifiedOther = availableOpts.filter(
-                              o => o.tier === 'qualified_op_or_machine'
-                            );
-                            const relatedBelow = availableOpts.filter(
-                              o => o.tier === 'related_below_skill'
-                            );
-                            const hasRelated =
-                              qualifiedOpMc.length > 0 ||
-                              qualifiedOther.length > 0 ||
-                              relatedBelow.length > 0;
-                            const fallbackAll = hasRelated ? [] : availableOpts;
-
-                            const formatOptLabel = (opt: RowSkillMatrixOperatorOption) => {
-                              const lvl = opt.effectiveLevel || 'N/A';
-                              const assignedFlag = opt.alreadyAssignedElsewhere ? ' · Assigned' : '';
-                              return `[${lvl}] ${opt.operator.name} (${opt.operator.operatorId}) · ${opt.matchTag} · ${opt.operator.historicalEfficiencyPct}%${assignedFlag}`;
-                            };
 
                             return (
-                              <div className="space-y-1.5">
+                              <div className="space-y-1">
                                 {assignedEntries.length > 0 ? (
-                                  <div className="space-y-1">
-                                    {assignedEntries.map((entry, opIdx) => {
-                                      const optMeta =
-                                        (entry.id
-                                          ? rowOpts.find(o => o.operator.id === entry.id)
-                                          : undefined) ||
-                                        rowOpts.find(
-                                          o =>
-                                            o.operator.name.trim().toLowerCase() ===
-                                            entry.name.trim().toLowerCase()
-                                        ) ||
-                                        null;
-                                      return (
-                                        <div
-                                          key={`${entry.id || entry.name}-${opIdx}`}
-                                          className="flex items-start justify-between gap-1.5 px-1.5 py-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)]"
-                                        >
-                                          <div className="min-w-0 flex-1 space-y-0.5">
-                                            <div className="flex items-center gap-1 min-w-0">
-                                              {assignedEntries.length > 1 && (
-                                                <span className="font-mono text-[10px] text-[var(--color-text-muted)] shrink-0">
-                                                  {opIdx + 1}.
-                                                </span>
-                                              )}
-                                              {optMeta && (
-                                                <span
-                                                  className={`px-1 py-0 rounded border font-mono text-[10px] font-bold shrink-0 ${getSkillBadgeClasses(
-                                                    optMeta.effectiveLevel
-                                                  )}`}
-                                                >
-                                                  {optMeta.effectiveLevel || 'N/A'}
-                                                </span>
-                                              )}
-                                              <span
-                                                className="text-[11px] font-medium text-[var(--color-text)] truncate"
-                                                title={entry.name}
-                                              >
-                                                {entry.name}
+                                  assignedEntries.map((entry, opIdx) => {
+                                    const optMeta =
+                                      (entry.id
+                                        ? rowOpts.find(o => o.operator.id === entry.id)
+                                        : undefined) ||
+                                      rowOpts.find(
+                                        o =>
+                                          o.operator.name.trim().toLowerCase() ===
+                                          entry.name.trim().toLowerCase()
+                                      ) ||
+                                      null;
+                                    return (
+                                      <div
+                                        key={`${entry.id || entry.name}-${opIdx}`}
+                                        className="px-1.5 py-1 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)]/60"
+                                      >
+                                        <div className="min-w-0 space-y-0.5">
+                                          <div className="flex items-center gap-1 min-w-0">
+                                            {assignedEntries.length > 1 && (
+                                              <span className="font-mono text-[10px] text-[var(--color-text-muted)] shrink-0">
+                                                {opIdx + 1}.
                                               </span>
-                                            </div>
-                                            {optMeta && (
-                                              <div className="flex items-center gap-1 text-[10px] leading-tight text-[var(--color-text-muted)]">
-                                                <span className="font-mono truncate">
-                                                  {optMeta.operator.operatorId} · {optMeta.matchTag}
-                                                </span>
-                                                {!optMeta.meetsReqSkill && (
-                                                  <span className="text-amber-600 dark:text-amber-400 font-semibold shrink-0">
-                                                    &lt;{rawRow.requiredSkillLevel || 'L3'}
-                                                  </span>
-                                                )}
-                                              </div>
                                             )}
-                                          </div>
-                                          {!readOnly && (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                handleRemoveOperatorFromRow(rawRow.id, opIdx)
-                                              }
-                                              title={`Remove ${entry.name}`}
-                                              className="p-0.5 rounded text-[var(--color-text-muted)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                                            {optMeta && (
+                                              <span
+                                                className={`px-1 py-0 rounded border font-mono text-[10px] font-bold shrink-0 ${getSkillBadgeClasses(
+                                                  optMeta.effectiveLevel
+                                                )}`}
+                                              >
+                                                {optMeta.effectiveLevel || 'N/A'}
+                                              </span>
+                                            )}
+                                            <span
+                                              className="text-[11px] font-medium text-[var(--color-text)] truncate"
+                                              title={entry.name}
                                             >
-                                              <X className="w-3 h-3" />
-                                            </button>
+                                              {entry.name}
+                                            </span>
+                                          </div>
+                                          {optMeta && (
+                                            <div className="flex items-center gap-1 text-[10px] leading-tight text-[var(--color-text-muted)]">
+                                              <span className="font-mono truncate">
+                                                {optMeta.operator.operatorId} · {optMeta.matchTag}
+                                              </span>
+                                              {!optMeta.meetsReqSkill && (
+                                                <span className="text-amber-600 dark:text-amber-400 font-semibold shrink-0">
+                                                  &lt;{rawRow.requiredSkillLevel || 'L3'}
+                                                </span>
+                                              )}
+                                            </div>
                                           )}
                                         </div>
-                                      );
-                                    })}
-                                  </div>
+                                      </div>
+                                    );
+                                  })
                                 ) : (
-                                  readOnly && (
-                                    <span className="text-[11px] text-[var(--color-text-muted)] italic">
-                                      Unassigned
-                                    </span>
-                                  )
-                                )}
-
-                                {!readOnly && (
-                                  <div className="space-y-1">
-                                    <select
-                                      value=""
-                                      disabled={availableOpts.length === 0}
-                                      onChange={e => {
-                                        const opId = e.target.value;
-                                        if (opId) {
-                                          handleAddOperatorToRow(rawRow.id, opId);
-                                        }
-                                      }}
-                                      className="w-full px-1.5 py-1 rounded bg-[var(--color-surface-2)] border border-dashed border-[var(--color-border)] hover:border-blue-500/60 text-[var(--color-text)] text-[11px] disabled:opacity-50 cursor-pointer"
-                                    >
-                                      <option value="">
-                                        {availableOpts.length === 0
-                                          ? 'All Skill Matrix operators added'
-                                          : assignedEntries.length === 0
-                                          ? `-- Select ${rawRow.machineCode || 'M/C'} / ${rawRow.requiredSkillLevel || 'L3'} Operator --`
-                                          : `+ Add operator (${assignedEntries.length}${requiredSlots > 1 ? `/${requiredSlots}` : ''} assigned)...`}
-                                      </option>
-                                      {qualifiedOpMc.length > 0 && (
-                                        <optgroup
-                                          label={`Expert & Qualified — Op + ${rawRow.machineCode || 'M/C'} (${qualifiedOpMc.length})`}
-                                        >
-                                          {qualifiedOpMc.map(opt => (
-                                            <option key={opt.operator.id} value={opt.operator.id}>
-                                              {formatOptLabel(opt)}
-                                            </option>
-                                          ))}
-                                        </optgroup>
-                                      )}
-                                      {qualifiedOther.length > 0 && (
-                                        <optgroup
-                                          label={`Qualified — Op / ${rawRow.machineCode || 'M/C'} Specialists (${qualifiedOther.length})`}
-                                        >
-                                          {qualifiedOther.map(opt => (
-                                            <option key={opt.operator.id} value={opt.operator.id}>
-                                              {formatOptLabel(opt)}
-                                            </option>
-                                          ))}
-                                        </optgroup>
-                                      )}
-                                      {relatedBelow.length > 0 && (
-                                        <optgroup
-                                          label={`Related Op / M/C — Below ${rawRow.requiredSkillLevel || 'L3'} (${relatedBelow.length})`}
-                                        >
-                                          {relatedBelow.map(opt => (
-                                            <option key={opt.operator.id} value={opt.operator.id}>
-                                              {formatOptLabel(opt)}
-                                            </option>
-                                          ))}
-                                        </optgroup>
-                                      )}
-                                      {fallbackAll.length > 0 && (
-                                        <optgroup label="Skill Matrix Library (All Active)">
-                                          {fallbackAll.map(opt => (
-                                            <option key={opt.operator.id} value={opt.operator.id}>
-                                              {formatOptLabel(opt)}
-                                            </option>
-                                          ))}
-                                        </optgroup>
-                                      )}
-                                    </select>
-
-                                    {requiredSlots > 1 &&
-                                      assignedEntries.length < requiredSlots &&
-                                      availableOpts.length > 0 && (
-                                        <div className="flex items-center justify-between gap-1 text-[10px]">
-                                          <span className="text-amber-600 dark:text-amber-400 font-medium">
-                                            {assignedEntries.length}/{requiredSlots} ops for{' '}
-                                            {fmtDec(effectiveLoading, 1)} load
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleAutoFillOperatorsForRow(
-                                                rawRow.id,
-                                                requiredSlots
-                                              )
-                                            }
-                                            className="px-1.5 py-0.5 rounded border border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 font-semibold cursor-pointer whitespace-nowrap"
-                                          >
-                                            + Auto-fill {requiredSlots - assignedEntries.length}
-                                          </button>
-                                        </div>
-                                      )}
-                                  </div>
+                                  <span
+                                    className="text-[11px] text-[var(--color-text-muted)] italic"
+                                    title="Assign operators from the Operator Allocation tab"
+                                  >
+                                    Unassigned
+                                  </span>
                                 )}
                               </div>
                             );

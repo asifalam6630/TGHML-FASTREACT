@@ -1150,9 +1150,6 @@ export const MasterDataWorkspace: React.FC<MasterDataWorkspaceProps> = ({ initia
                 <Scissors className="w-4 h-4 text-violet-600 dark:text-violet-400" />
                 <span>IE &amp; CAD Master Data Libraries</span>
               </h3>
-              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                Consolidated IE &amp; CAD libraries: Styles, Operations (GSD), Machines &amp; Thread Rates, Machine Aliases, Settings &amp; Excel Import.
-              </p>
             </div>
           </div>
 

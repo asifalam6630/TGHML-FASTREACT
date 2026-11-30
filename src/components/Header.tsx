@@ -28,7 +28,8 @@ import {
   Scissors,
   UserCheck,
   ClipboardCheck,
-  Eye
+  Eye,
+  Activity
 } from 'lucide-react';
 
 interface ThemeOption {
@@ -154,7 +155,7 @@ export const Header: React.FC = () => {
     adminOnly?: boolean;
   }[] = [
     { id: 'planning', label: 'Planning Board', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
-    { id: 'reports', label: 'Planning Grid', icon: <BarChart3 className="w-3.5 h-3.5" /> },
+    { id: 'reports', label: 'Master Schedule', icon: <BarChart3 className="w-3.5 h-3.5" /> },
     { id: 'engine', label: 'Line Allocation', icon: <Compass className="w-3.5 h-3.5" /> },
     { id: 'production_tracking', label: 'Production Status', icon: <ClipboardCheck className="w-3.5 h-3.5" /> },
     { id: 'ie_cad', label: 'IE Engineering', icon: <Scissors className="w-3.5 h-3.5" /> },
@@ -172,17 +173,21 @@ export const Header: React.FC = () => {
       {/* Row 1: Brand Title + Account, Theme & Sign Out */}
       <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-3">
         {/* Brand Zone */}
-        <div className="flex items-center gap-3">
+        <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)]/80 border border-[var(--color-border)] shadow-2xs">
           <span className="inline-flex items-center shrink-0">
             <img
               src={assetUrl('assets/aistudio/image_bfec73ab.png')}
               alt="TURAG"
-              className="h-6 w-auto object-contain select-none border-[#d52434]"
+              className="h-5.5 w-auto object-contain select-none"
             />
           </span>
-          <span className="h-4 w-px bg-[var(--color-border)]" aria-hidden="true" />
-          <span className="text-[19px] font-medium tracking-tight text-[var(--color-text)] whitespace-nowrap shrink-0">
-            Turag Planning Board
+          <span
+            className="h-4.5 w-px bg-gradient-to-b from-transparent via-[var(--color-text-muted)]/50 to-transparent"
+            aria-hidden="true"
+          />
+          <span className="inline-flex items-center gap-1.5 text-[15px] font-extrabold uppercase tracking-[0.22em] text-[var(--color-text)] leading-none whitespace-nowrap shrink-0 select-none">
+            <Activity className="w-4 h-4 text-[#d52434] stroke-[2.5] shrink-0" aria-hidden="true" />
+            <span>PULSE</span>
           </span>
         </div>
 

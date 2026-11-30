@@ -10,7 +10,6 @@ import {
   OBOperationRow,
   OBRevisionSnapshot,
   OperationBulletin,
-  OperatorMaster,
   ThreadRowOverride,
   TrainingRecord
 } from '../../types/ieCad';
@@ -24,6 +23,8 @@ import { calculateOperationBulletin } from '../../calc/ob';
 import { calculateThreadConsumption } from '../../calc/thread';
 import {
   analyzeBulletinAllocationAndSkillGaps,
+  AssignedOperatorEntry,
+  buildRowOperatorPatch,
   getLearningProfileForComplexity
 } from '../../calc/learningCurve';
 import { OperationBulletinTab } from './OperationBulletinTab';
@@ -531,16 +532,14 @@ export const IECadWorkspace: React.FC = () => {
   }, [activeBulletin, store, handleUpdateOperations]);
 
   const handleConfirmOperatorAssignment = useCallback(
-    (rowId: string, operator: OperatorMaster | null) => {
+    (rowId: string, entries: AssignedOperatorEntry[]) => {
       if (!activeBulletin) return;
+      const patch = buildRowOperatorPatch(entries);
       const updatedOps = activeBulletin.operations.map(row =>
         row.id === rowId
           ? {
               ...row,
-              assignedOperatorId: operator ? operator.id : undefined,
-              operatorName: operator ? operator.name : '',
-              assignedOperatorIds: operator ? [operator.id] : [],
-              operatorNames: operator ? [operator.name] : []
+              ...patch
             }
           : row
       );
@@ -1205,6 +1204,9 @@ export const IECadWorkspace: React.FC = () => {
             <OperatorAllocationTab
               bulletin={activeBulletin}
               skillGapSummary={skillGapSummary}
+              operators={store.operators}
+              skillAssessments={store.skillAssessments}
+              machineAliases={store.machineAliases}
               readOnly={isLocked}
               canConfirmAllocation={true}
               onConfirmOperatorAssignment={handleConfirmOperatorAssignment}
