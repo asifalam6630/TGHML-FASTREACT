@@ -112,6 +112,9 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const VIEW_CATEGORY_KEY = 'turag_v4_selected_login_category';
+const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
+const API_BASE_URL = rawApiBaseUrl.endsWith('/') ? rawApiBaseUrl.slice(0, -1) : rawApiBaseUrl;
+const apiUrl = (path: string) => API_BASE_URL + path;
 
 function detectDeviceLabel(): string {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
@@ -194,7 +197,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const fetchPortalStatus = useCallback(async () => {
     setPortalStatusLoading(true);
     try {
-      const resp = await fetch('/api/auth/status');
+      const resp = await fetch(apiUrl('/api/auth/status'), { credentials: 'include' });
       if (resp.ok) {
         const data = (await resp.json()) as { setupRequired?: boolean };
         setPortalSetupRequired(Boolean(data.setupRequired));
@@ -215,9 +218,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let active = true;
     const restoreSession = async () => {
       try {
-        const resp = await fetch('/api/auth/me', {
+        const resp = await fetch(apiUrl('/api/auth/me'), {
           method: 'GET',
-          credentials: 'same-origin'
+          credentials: 'include'
         });
         if (!active) return;
         if (resp.ok) {
@@ -542,9 +545,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPendingRoleNotice(null);
     setIsSigningIn(true);
     try {
-      const resp = await fetch('/api/auth/setup', {
+      const resp = await fetch(apiUrl('/api/auth/setup'), {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest'
@@ -585,9 +588,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPendingRoleNotice(null);
     setIsSigningIn(true);
     try {
-      const resp = await fetch('/api/auth/login', {
+      const resp = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest'
@@ -685,9 +688,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveCategory(null);
       setActiveSessionId(null);
       try {
-        await fetch('/api/auth/logout', {
+        await fetch(apiUrl('/api/auth/logout'), {
           method: 'POST',
-          credentials: 'same-origin',
+          credentials: 'include',
           headers: {
             Authorization: `Bearer ${tok}`,
             'X-Requested-With': 'XMLHttpRequest'
@@ -725,7 +728,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           throw new Error('Admin authentication header unavailable.');
         }
         const targetUsername = targetUid.replace(/^portal_/, '');
-        const resp = await fetch(`/api/auth/users/${encodeURIComponent(targetUsername)}`, {
+        const resp = await fetch(apiUrl(`/api/auth/users/${encodeURIComponent(targetUsername)}`), {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',

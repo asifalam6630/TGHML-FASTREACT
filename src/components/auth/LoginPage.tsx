@@ -14,7 +14,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 
-const LOGIN_BACKGROUND_IMAGE = '/assets/aistudio/image_8f59f25b.png';
+const assetUrl = (path: string) => import.meta.env.BASE_URL + (path.startsWith('/') ? path.slice(1) : path);
+const LOGIN_BACKGROUND_IMAGE = assetUrl('assets/aistudio/image_8f59f25b.png');
 
 export const LoginPage: React.FC = () => {
   const {
@@ -111,7 +112,7 @@ export const LoginPage: React.FC = () => {
         <div className="flex justify-center mb-5">
           <div className="inline-flex items-center justify-center px-7 py-2.5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
             <img
-              src="/assets/aistudio/image_bfec73ab.png"
+              src={assetUrl('assets/aistudio/image_bfec73ab.png')}
               alt="TURAG"
               referrerPolicy="no-referrer"
               className="h-11 sm:h-12 w-auto object-contain select-none"

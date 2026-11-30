@@ -1,5 +1,6 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
+
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppProvider, useApp } from './context/AppContext';
@@ -16,6 +17,8 @@ import { UserControlWorkspace } from './components/user-control/UserControlWorks
 import { ProductionPlanningEngineWorkspace } from './components/engine/ProductionPlanningEngineWorkspace';
 import { ProductionTrackingWorkspace } from './components/planning/ProductionTrackingWorkspace';
 import { IECadWorkspace } from './components/ie-cad/IECadWorkspace';
+
+const turagLogoUrl = import.meta.env.BASE_URL + 'assets/aistudio/image_bfec73ab.png';
 
 const MainContent: React.FC = () => {
   const { activeTab } = useApp();
@@ -46,7 +49,7 @@ const AppShell: React.FC = () => {
     return (
       <div className="min-h-screen w-full bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col items-center justify-center gap-3 px-4">
         <img
-          src="/assets/aistudio/image_bfec73ab.png"
+          src={turagLogoUrl}
           alt="TURAG"
           className="h-7 w-auto object-contain select-none"
         />
