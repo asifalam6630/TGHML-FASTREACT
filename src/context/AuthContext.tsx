@@ -25,6 +25,7 @@ import {
   sanitizeDocId,
   sanitizeString
 } from '../firebase';
+import { apiUrl, isStaticHostWithoutApi } from '../utils/apiUrl';
 
 export type LoginCategory = 'Admin' | 'Management' | 'User';
 export type AccountStatus = 'Active' | 'Disabled';
@@ -79,6 +80,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   firebaseUser: User | null;
   portalToken: string | null;
+  portalApiAvailable: boolean;
   portalSetupRequired: boolean;
   portalStatusLoading: boolean;
   profile: AuthUserProfile | null;
@@ -112,9 +114,6 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const VIEW_CATEGORY_KEY = 'turag_v4_selected_login_category';
-const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
-const API_BASE_URL = rawApiBaseUrl.endsWith('/') ? rawApiBaseUrl.slice(0, -1) : rawApiBaseUrl;
-const apiUrl = (path: string) => API_BASE_URL + path;
 
 function detectDeviceLabel(): string {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
@@ -146,8 +145,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   // Server-verified Bearer token kept strictly in JS memory (never localStorage/sessionStorage)
   const [portalToken, setPortalToken] = useState<string | null>(null);
+  const [portalApiAvailable, setPortalApiAvailable] = useState<boolean>(() => !isStaticHostWithoutApi());
   const [portalSetupRequired, setPortalSetupRequired] = useState<boolean>(false);
-  const [portalStatusLoading, setPortalStatusLoading] = useState<boolean>(true);
+  const [portalStatusLoading, setPortalStatusLoading] = useState<boolean>(() => !isStaticHostWithoutApi());
   const [profile, setProfile] = useState<AuthUserProfile | null>(null);
   const [activeCategory, setActiveCategory] = useState<LoginCategory | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -195,15 +195,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [firebaseUser]);
 
   const fetchPortalStatus = useCallback(async () => {
+    if (isStaticHostWithoutApi()) {
+      setPortalApiAvailable(false);
+      setPortalSetupRequired(false);
+      setPortalStatusLoading(false);
+      return;
+    }
     setPortalStatusLoading(true);
     try {
       const resp = await fetch(apiUrl('/api/auth/status'), { credentials: 'include' });
-      if (resp.ok) {
+      const contentType = resp.headers.get('content-type') || '';
+      if (resp.ok && contentType.includes('application/json')) {
         const data = (await resp.json()) as { setupRequired?: boolean };
-        setPortalSetupRequired(Boolean(data.setupRequired));
+        if (typeof data.setupRequired === 'boolean') {
+          setPortalApiAvailable(true);
+          setPortalSetupRequired(data.setupRequired);
+          return;
+        }
       }
+      setPortalApiAvailable(false);
+      setPortalSetupRequired(false);
     } catch {
-      // If server status endpoint is temporarily unreachable, allow normal UI render
+      setPortalApiAvailable(false);
+      setPortalSetupRequired(false);
     } finally {
       setPortalStatusLoading(false);
     }
@@ -217,13 +231,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     let active = true;
     const restoreSession = async () => {
+      if (isStaticHostWithoutApi()) {
+        if (active) {
+          portalSessionSettledRef.current = true;
+          markAuthReadyIfBothSettled();
+        }
+        return;
+      }
       try {
         const resp = await fetch(apiUrl('/api/auth/me'), {
           method: 'GET',
           credentials: 'include'
         });
         if (!active) return;
-        if (resp.ok) {
+        const contentType = resp.headers.get('content-type') || '';
+        if (resp.ok && contentType.includes('application/json')) {
           const data = (await resp.json()) as {
             token?: string;
             sessionId?: string;
@@ -543,6 +565,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const setupPortalCredentials = useCallback(async (payload: PortalSetupPayload) => {
     setAuthError(null);
     setPendingRoleNotice(null);
+    if (isStaticHostWithoutApi()) {
+      setPortalApiAvailable(false);
+      setAuthError(
+        'Username/password login requires the Cloud Run auth backend (VITE_API_BASE_URL). Please use Continue with Google instead.'
+      );
+      return;
+    }
     setIsSigningIn(true);
     try {
       const resp = await fetch(apiUrl('/api/auth/setup'), {
@@ -554,6 +583,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
         body: JSON.stringify(payload)
       });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setPortalApiAvailable(false);
+        setAuthError(
+          'Authentication backend is not reachable at this URL. Use Continue with Google, or verify VITE_API_BASE_URL points to your Cloud Run service.'
+        );
+        return;
+      }
       const data = (await resp.json()) as {
         error?: string;
         token?: string;
@@ -570,6 +607,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       portalTokenRef.current = data.token;
       setPortalToken(data.token);
+      setPortalApiAvailable(true);
       setPortalSetupRequired(false);
       setAuthMethod('portal');
       setProfile(data.user);
@@ -577,7 +615,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setActiveSessionId(data.sessionId || null);
       setAuthReady(true);
     } catch {
-      setAuthError('Unable to reach the authentication server. Please try again.');
+      setAuthError(
+        'Unable to reach the authentication server. If using GitHub Pages, sign in with Google or verify VITE_API_BASE_URL.'
+      );
     } finally {
       setIsSigningIn(false);
     }
@@ -586,6 +626,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithCredentials = useCallback(async (username: string, password: string) => {
     setAuthError(null);
     setPendingRoleNotice(null);
+    if (isStaticHostWithoutApi()) {
+      setPortalApiAvailable(false);
+      setAuthError(
+        'Username/password login requires the Cloud Run auth backend (VITE_API_BASE_URL) to be configured in GitHub Actions Variables. Use Continue with Google below to sign in right away.'
+      );
+      return;
+    }
     setIsSigningIn(true);
     try {
       const resp = await fetch(apiUrl('/api/auth/login'), {
@@ -597,6 +644,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
         body: JSON.stringify({ username: username.trim(), password })
       });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setPortalApiAvailable(false);
+        setAuthError(
+          'Authentication backend is not available on this static host. Use Continue with Google, or configure VITE_API_BASE_URL with your Cloud Run API URL.'
+        );
+        return;
+      }
       const data = (await resp.json()) as {
         error?: string;
         setupRequired?: boolean;
@@ -615,13 +670,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       portalTokenRef.current = data.token;
       setPortalToken(data.token);
+      setPortalApiAvailable(true);
       setAuthMethod('portal');
       setProfile(data.user);
       setActiveCategory(data.user.category);
       setActiveSessionId(data.sessionId || null);
       setAuthReady(true);
     } catch {
-      setAuthError('Unable to reach the authentication server. Please try again.');
+      setAuthError(
+        'Unable to reach the authentication server. Use Continue with Google, or verify your Cloud Run service URL (VITE_API_BASE_URL) and CORS_ALLOWED_ORIGINS.'
+      );
     } finally {
       setIsSigningIn(false);
     }
@@ -654,6 +712,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAuthError('Sign-in window was closed before completing authentication.');
       } else if (code === 'auth/popup-blocked') {
         setAuthError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAuthError(
+          `Domain "${host}" is not yet authorized for Google Sign-In. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains, then try again.`
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError('Google Sign-In is not enabled in Firebase Authentication settings.');
       } else {
         setAuthError('Unable to sign in with Google right now. Please try again.');
       }
@@ -730,8 +795,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const targetUsername = targetUid.replace(/^portal_/, '');
         const resp = await fetch(apiUrl(`/api/auth/users/${encodeURIComponent(targetUsername)}`), {
           method: 'PATCH',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
             ...authHeader
           },
           body: JSON.stringify({ category: nextCategory })
@@ -879,6 +946,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAuthenticated,
         firebaseUser,
         portalToken,
+        portalApiAvailable,
         portalSetupRequired,
         portalStatusLoading,
         profile,

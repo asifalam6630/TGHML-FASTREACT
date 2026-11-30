@@ -19,6 +19,7 @@ import {
 } from '../../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../../firebase';
 import { AccessRole } from '../../types';
+import { apiUrl, isStaticHostWithoutApi } from '../../utils/apiUrl';
 import {
   Activity,
   AlertCircle,
@@ -383,7 +384,7 @@ export const UserControlWorkspace: React.FC = () => {
 
   // Load Portal UCP Users & Sessions (works for BOTH Portal Admin AND Google Admin)
   const loadPortalData = useCallback(async () => {
-    if (!isAuthorizedAdmin) return;
+    if (!isAuthorizedAdmin || isStaticHostWithoutApi()) return;
     setPortalLoading(true);
     try {
       const authHeader = await getAdminAuthHeader();
@@ -393,16 +394,18 @@ export const UserControlWorkspace: React.FC = () => {
       }
 
       const [usersResp, sessResp] = await Promise.all([
-        fetch('/api/auth/users', { headers: authHeader }),
-        fetch('/api/auth/sessions', { headers: authHeader })
+        fetch(apiUrl('/api/auth/users'), { credentials: 'include', headers: authHeader }),
+        fetch(apiUrl('/api/auth/sessions'), { credentials: 'include', headers: authHeader })
       ]);
 
-      if (usersResp.ok) {
+      const usersCt = usersResp.headers.get('content-type') || '';
+      if (usersResp.ok && usersCt.includes('application/json')) {
         const data = (await usersResp.json()) as { users?: AuthUserProfile[] };
         setPortalUsers(data.users || []);
       }
 
-      if (sessResp.ok) {
+      const sessCt = sessResp.headers.get('content-type') || '';
+      if (sessResp.ok && sessCt.includes('application/json')) {
         const sData = (await sessResp.json()) as { sessions?: PortalSessionApiRecord[] };
         const mapped: UserSessionRecord[] = (sData.sessions || []).map(item => {
           const loginParts = formatDateParts(item.loginAt);
@@ -757,10 +760,12 @@ export const UserControlWorkspace: React.FC = () => {
           setModalError('Admin authentication session is unavailable. Please sign in again.');
           return;
         }
-        const resp = await fetch('/api/auth/users', {
+        const resp = await fetch(apiUrl('/api/auth/users'), {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
             ...authHeader
           },
           body: JSON.stringify({
@@ -813,10 +818,12 @@ export const UserControlWorkspace: React.FC = () => {
         if (userModal.password.length > 0) {
           payload.newPassword = userModal.password;
         }
-        const resp = await fetch(`/api/auth/users/${encodeURIComponent(userModal.username)}`, {
+        const resp = await fetch(apiUrl(`/api/auth/users/${encodeURIComponent(userModal.username)}`), {
           method: 'PATCH',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
             ...authHeader
           },
           body: JSON.stringify(payload)
@@ -897,10 +904,12 @@ export const UserControlWorkspace: React.FC = () => {
       if (userRow.uid.startsWith('portal_') && userRow.username) {
         const authHeader = await getAdminAuthHeader();
         if (!authHeader) throw new Error('Admin authentication header unavailable.');
-        const resp = await fetch(`/api/auth/users/${encodeURIComponent(userRow.username)}`, {
+        const resp = await fetch(apiUrl(`/api/auth/users/${encodeURIComponent(userRow.username)}`), {
           method: 'PATCH',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
             ...authHeader
           },
           body: JSON.stringify({ status: nextStatus })
@@ -947,10 +956,12 @@ export const UserControlWorkspace: React.FC = () => {
         setResetPwdError('Admin authentication session unavailable.');
         return;
       }
-      const resp = await fetch(`/api/auth/users/${encodeURIComponent(resetPwdTarget.username)}`, {
+      const resp = await fetch(apiUrl(`/api/auth/users/${encodeURIComponent(resetPwdTarget.username)}`), {
         method: 'PATCH',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           ...authHeader
         },
         body: JSON.stringify({ newPassword: resetNewPwd })
@@ -983,9 +994,13 @@ export const UserControlWorkspace: React.FC = () => {
     try {
       const authHeader = await getAdminAuthHeader();
       if (!authHeader) throw new Error('Admin authentication session unavailable.');
-      const resp = await fetch(`/api/auth/users/${encodeURIComponent(userRow.username)}`, {
+      const resp = await fetch(apiUrl(`/api/auth/users/${encodeURIComponent(userRow.username)}`), {
         method: 'DELETE',
-        headers: authHeader
+        credentials: 'include',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+          ...authHeader
+        }
       });
       const data = (await resp.json()) as { error?: string };
       if (!resp.ok) throw new Error(data.error || 'Unable to delete account.');
@@ -1072,9 +1087,13 @@ export const UserControlWorkspace: React.FC = () => {
       try {
         const authHeader = await getAdminAuthHeader();
         if (!authHeader) return;
-        await fetch(`/api/auth/sessions/${encodeURIComponent(rec.id)}`, {
+        await fetch(apiUrl(`/api/auth/sessions/${encodeURIComponent(rec.id)}`), {
           method: 'DELETE',
-          headers: authHeader
+          credentials: 'include',
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            ...authHeader
+          }
         });
         setPortalSessions(prev => prev.filter(s => s.id !== rec.id));
         logAction('Delete', 'UCP', `Removed portal session record for ${rec.userName} (${rec.handle}).`);

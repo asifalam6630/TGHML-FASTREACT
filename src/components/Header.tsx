@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { ThemeMode, ModuleTab } from '../types';
+import { assetUrl } from '../utils/apiUrl';
 import {
   LayoutGrid,
   Database,
@@ -165,7 +166,7 @@ export const Header: React.FC = () => {
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center shrink-0">
             <img
-              src="/assets/aistudio/image_bfec73ab.png"
+              src={assetUrl('assets/aistudio/image_bfec73ab.png')}
               alt="TURAG"
               className="h-6 w-auto object-contain select-none border-[#d52434]"
             />

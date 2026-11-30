@@ -23,9 +23,11 @@ import {
   ArrowRight,
   Eye
 } from 'lucide-react';
+import { assetUrl } from '../../utils/apiUrl';
 
-const ATTACHED_NOV_2026_CSV_PATH =
-  '/assets/aistudio/Sewing_line_Production_Plan_Month_Of_Nov-2026__Turag__cd5cb797.csv';
+const ATTACHED_NOV_2026_CSV_PATH = assetUrl(
+  'assets/aistudio/Sewing_line_Production_Plan_Month_Of_Nov-2026__Turag__cd5cb797.csv'
+);
 
 export const ExcelImportWorkspace: React.FC = () => {
   const {

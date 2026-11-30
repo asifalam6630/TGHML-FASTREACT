@@ -13,12 +13,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
+import { assetUrl } from '../../utils/apiUrl';
 
-const assetUrl = (path: string) => import.meta.env.BASE_URL + (path.startsWith('/') ? path.slice(1) : path);
 const LOGIN_BACKGROUND_IMAGE = assetUrl('assets/aistudio/image_8f59f25b.png');
 
 export const LoginPage: React.FC = () => {
   const {
+    portalApiAvailable,
     portalSetupRequired,
     portalStatusLoading,
     signInWithCredentials,
@@ -123,10 +124,10 @@ export const LoginPage: React.FC = () => {
         {/* Centered Title & Subtitle */}
         <div className="text-center space-y-2 mb-7">
           <h1 className="text-[23px] sm:text-[25px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight text-balance">
-            Turag Planning Authentication
+            TURAG PULSE
           </h1>
           <p className="text-[13.5px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-[330px] mx-auto">
-            Authorized entry portal for Turag Group Garments Production Planning &amp; Master Analytics
+            Turag Group Production Unified Line &amp; Sewing Execution
           </p>
         </div>
 
@@ -168,6 +169,48 @@ export const LoginPage: React.FC = () => {
           <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Loader2 className="w-4 h-4 animate-spin text-[#009080]" />
             <span>Checking portal status...</span>
+          </div>
+        ) : !portalApiAvailable ? (
+          /* Static Host (e.g. GitHub Pages without Cloud Run API): Direct Google Sign-In */
+          <div className="space-y-4">
+            {authError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs leading-relaxed"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={() => void signInWithGoogle()}
+              className="w-full flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-[#009080] hover:bg-[#007a6c] disabled:opacity-60 text-white text-[15px] font-semibold transition-colors cursor-pointer shadow-sm whitespace-nowrap"
+            >
+              {isSigningIn ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>Signing In…</span>
+                </>
+              ) : (
+                <>
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.47-1.69 4.31-5.27 4.31-3.17 0-5.76-2.62-5.76-5.86s2.59-5.86 5.76-5.86c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.14 14.69 3.2 12.17 3.2 7.22 3.2 3.2 7.22 3.2 12.17s4.02 8.97 8.97 8.97c5.18 0 8.61-3.64 8.61-8.77 0-.59-.06-1.04-.14-1.27z"
+                    />
+                  </svg>
+                  <span>Continue with Google</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </>
+              )}
+            </button>
+
+            <p className="text-[11.5px] text-center text-slate-500 dark:text-slate-400 leading-relaxed">
+              Sign in directly with your authorized Google account. To also enable username &amp; password sign-in on GitHub Pages, configure <code className="font-mono text-slate-700 dark:text-slate-300">VITE_API_BASE_URL</code> with your deployed Cloud Run API URL.
+            </p>
           </div>
         ) : portalSetupRequired ? (
           /* Clean Single-Credential First-Run Setup Form */
@@ -367,8 +410,8 @@ export const LoginPage: React.FC = () => {
           </form>
         )}
 
-        {/* Clean Single Google Sign-In Option (No category toggle on login screen) */}
-        {!pendingRoleNotice && (
+        {/* Clean Single Google Sign-In Option (Shown below credentials when portal backend is active) */}
+        {!pendingRoleNotice && portalApiAvailable && (
           <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-slate-700/80">
             <button
               type="button"
