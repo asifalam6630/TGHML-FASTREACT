@@ -14,8 +14,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 
-const assetUrl = (path: string) => import.meta.env.BASE_URL + path.replace(/^\\//, '');
-const LOGIN_BACKGROUND_IMAGE = assetUrl('assets/aistudio/image_8f59f25b.png');
+const assetUrl = (path: string) => import.meta.env.BASE_URL + (path.startsWith('/') ? path.slice(1) : path);
+const LOGIN_BACKGROUND_IMAGE = assetUrl('assets/aistudio/image_8f59f25b.png'); = assetUrl('assets/aistudio/image_8f59f25b.png');
 
 export const LoginPage: React.FC = () => {
   const {
