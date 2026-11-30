@@ -27,7 +27,8 @@ import {
   Briefcase,
   Scissors,
   UserCheck,
-  ClipboardCheck
+  ClipboardCheck,
+  Eye
 } from 'lucide-react';
 
 interface ThemeOption {
@@ -140,10 +141,18 @@ export const Header: React.FC = () => {
 
   const savedThemeObj = THEME_OPTIONS.find(t => t.id === theme) || THEME_OPTIONS[6];
   const isAdmin = activeCategory === 'Admin';
+  const isGuest = activeCategory === 'Guest';
+  const hasFullWorkspaceAccess = isAdmin || isGuest;
   const displayName = profile?.displayName || firebaseUser?.displayName || 'Turag User';
   const userInitial = displayName.trim().charAt(0).toUpperCase() || 'T';
 
-  const allTabs: { id: ModuleTab; label: string; icon: React.ReactNode; count?: number; adminOnly?: boolean }[] = [
+  const allTabs: {
+    id: ModuleTab;
+    label: string;
+    icon: React.ReactNode;
+    count?: number;
+    adminOnly?: boolean;
+  }[] = [
     { id: 'planning', label: 'Planning Board', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
     { id: 'reports', label: 'Planning Grid', icon: <BarChart3 className="w-3.5 h-3.5" /> },
     { id: 'engine', label: 'Line Allocation', icon: <Compass className="w-3.5 h-3.5" /> },
@@ -202,19 +211,23 @@ export const Header: React.FC = () => {
                 className={`inline-flex items-center gap-1 font-semibold whitespace-nowrap ${
                   isAdmin
                     ? 'text-blue-600 dark:text-blue-400'
-                    : activeCategory === 'User'
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-teal-600 dark:text-teal-400'
+                    : isGuest
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : activeCategory === 'User'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-teal-600 dark:text-teal-400'
                 }`}
               >
                 {isAdmin ? (
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                ) : isGuest ? (
+                  <Eye className="w-3.5 h-3.5 shrink-0" />
                 ) : activeCategory === 'User' ? (
                   <UserCheck className="w-3.5 h-3.5 shrink-0" />
                 ) : (
                   <Briefcase className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>{activeCategory || 'Management'}</span>
+                <span>{isGuest ? 'Guest · Full Access' : activeCategory || 'Management'}</span>
               </span>
             </div>
           </div>
@@ -318,8 +331,8 @@ export const Header: React.FC = () => {
             )}
           </div>
 
-          {/* Admin-Only Demo Reset Control (Inline confirmation without window.confirm) */}
-          {isAdmin &&
+          {/* Admin & Guest Full-Access Demo Reset Control (Inline confirmation without window.confirm) */}
+          {hasFullWorkspaceAccess &&
             (!confirmReset ? (
               <button
                 type="button"

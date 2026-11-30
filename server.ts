@@ -7,8 +7,48 @@ import { createServer as createViteServer } from 'vite';
 import { initializeApp as initializeAdminApp, applicationDefault } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 
-type LoginCategory = 'Admin' | 'Management' | 'User';
+type LoginCategory = 'Admin' | 'Management' | 'User' | 'Guest';
 type AccountStatus = 'Active' | 'Disabled';
+type GuestPassStatus = 'Active' | 'Revoked';
+
+interface GuestAccessConfig {
+  enabled: boolean;
+  requirePassCode: boolean;
+  defaultDurationHours: number;
+  welcomeNote: string;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+interface GuestPassRecord {
+  id: string;
+  label: string;
+  codePreview: string;
+  salt: string;
+  codeHash: string;
+  status: GuestPassStatus;
+  maxUses: number; // 0 = unlimited
+  usedCount: number;
+  durationHours: number;
+  expiresAt: string;
+  createdAt: string;
+  createdBy: string;
+  lastUsedAt: string | null;
+}
+
+interface GuestPassResponse {
+  id: string;
+  label: string;
+  codePreview: string;
+  status: 'Active' | 'Revoked' | 'Expired';
+  maxUses: number;
+  usedCount: number;
+  durationHours: number;
+  expiresAt: string;
+  createdAt: string;
+  createdBy: string;
+  lastUsedAt: string | null;
+}
 
 interface PortalAccount {
   uid: string;
@@ -65,6 +105,9 @@ interface PortalSessionRecord {
   loginAt: string;
   logoutAt: string | null;
   durationSec: number;
+  guestPassId?: string;
+  guestPassLabel?: string;
+  expiresAt?: string;
 }
 
 interface TokenPayload {
@@ -74,6 +117,8 @@ interface TokenPayload {
   sid: string;
   iat: number;
   exp: number;
+  guestPassId?: string;
+  guestName?: string;
 }
 
 interface VerifiedAdminIdentity {
@@ -184,16 +229,38 @@ class FirestoreBackedSet extends Set<string> {
   async flushAll(): Promise<void> { await Promise.all(this.pendingWrites.values()); }
 }
 async function hydratePersistentState(): Promise<void> {
-  const [accounts, sessions, revoked, meta] = await Promise.all([
+  const [accounts, sessions, revoked, meta, guestPasses, guestMeta] = await Promise.all([
     persistenceDb.collection('portalAccounts').get(),
     persistenceDb.collection('portalSessions').get(),
     persistenceDb.collection('revokedPortalSessions').get(),
-    persistenceDb.collection('portalMeta').doc('global').get()
+    persistenceDb.collection('portalMeta').doc('global').get(),
+    persistenceDb.collection('portalGuestPasses').get(),
+    persistenceDb.collection('portalMeta').doc('guestConfig').get()
   ]);
   for (const item of accounts.docs) accountsByUsername.hydrate(item.id, item.data() as PortalAccount);
   for (const item of sessions.docs) sessionsById.hydrate(item.id, item.data() as PortalSessionRecord);
   for (const item of revoked.docs) revokedSessionIds.hydrate(item.id);
+  for (const item of guestPasses.docs) guestPassesById.hydrate(item.id, item.data() as GuestPassRecord);
   setupClaimed = meta.exists && meta.data()?.setupClaimed === true;
+  if (guestMeta.exists) {
+    const raw = guestMeta.data() as Partial<GuestAccessConfig>;
+    guestConfig = {
+      enabled: raw.enabled !== false,
+      requirePassCode: raw.requirePassCode === true,
+      defaultDurationHours:
+        typeof raw.defaultDurationHours === 'number' &&
+        raw.defaultDurationHours >= 1 &&
+        raw.defaultDurationHours <= 24
+          ? Math.round(raw.defaultDurationHours)
+          : 8,
+      welcomeNote:
+        typeof raw.welcomeNote === 'string' && raw.welcomeNote.trim()
+          ? raw.welcomeNote.trim().slice(0, 220)
+          : 'Direct guest workspace access with full planning & operational module controls.',
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
+      updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : null
+    };
+  }
 }
 let cachedGoogleCerts: { certs: Record<string, string>; expiresAtMs: number } | null = null;
 
@@ -284,10 +351,34 @@ async function verifyFirebaseAdminIdToken(token: string): Promise<VerifiedAdminI
 
 const accountsByUsername = new FirestoreBackedMap<PortalAccount>('portalAccounts');
 const sessionsById = new FirestoreBackedMap<PortalSessionRecord>('portalSessions');
+const guestPassesById = new FirestoreBackedMap<GuestPassRecord>('portalGuestPasses');
 const revokedSessionIds = new FirestoreBackedSet();
 const loginAttemptsByIp = new Map<string, { count: number; resetAt: number }>();
+
+let guestConfig: GuestAccessConfig = {
+  enabled: true,
+  requirePassCode: false,
+  defaultDurationHours: 8,
+  welcomeNote: 'Direct guest workspace access with full planning & operational module controls.',
+  updatedAt: null,
+  updatedBy: null
+};
+
+async function persistGuestConfig(): Promise<void> {
+  try {
+    await persistenceDb.collection('portalMeta').doc('guestConfig').set(guestConfig);
+  } catch (error) {
+    console.error('Could not persist guest access config:', error);
+  }
+}
+
 async function flushPortalPersistence(): Promise<void> {
-  await Promise.all([accountsByUsername.flushAll(), sessionsById.flushAll(), revokedSessionIds.flushAll()]);
+  await Promise.all([
+    accountsByUsername.flushAll(),
+    sessionsById.flushAll(),
+    guestPassesById.flushAll(),
+    revokedSessionIds.flushAll()
+  ]);
 }
 
 let setupClaimed = false;
@@ -339,19 +430,80 @@ function parseAccountStatus(value: unknown): AccountStatus | null {
 function defaultDepartmentForCategory(category: LoginCategory): string {
   if (category === 'Admin') return 'IE & Planning';
   if (category === 'Management') return 'Factory Management';
+  if (category === 'Guest') return 'Guest Visitor';
   return 'Production Floor';
 }
 
 function defaultDesignationForCategory(category: LoginCategory): string {
   if (category === 'Admin') return 'System Administrator';
   if (category === 'Management') return 'Management Executive';
+  if (category === 'Guest') return 'Guest Workspace User';
   return 'Planning Operator';
 }
 
 function defaultUnitScopeForCategory(category: LoginCategory): string {
   if (category === 'Admin') return 'All Units';
   if (category === 'Management') return 'Executive Overview';
+  if (category === 'Guest') return 'All Units';
   return 'Unit 1';
+}
+
+function normalizeGuestCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+function generateGuestPassCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
+  let raw = '';
+  for (let i = 0; i < 8; i += 1) {
+    raw += alphabet[bytes[i] % alphabet.length];
+  }
+  return `TG-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+}
+
+function maskGuestPassCode(code: string): string {
+  if (code.length <= 4) return '••••';
+  const tail = code.slice(-4);
+  if (code.startsWith('TG-')) return `TG-••••-${tail}`;
+  return `••••-${tail}`;
+}
+
+function resolveGuestPassForResponse(pass: GuestPassRecord): GuestPassResponse {
+  const isExpired = new Date(pass.expiresAt).getTime() <= Date.now();
+  const effectiveStatus: 'Active' | 'Revoked' | 'Expired' =
+    pass.status === 'Revoked' ? 'Revoked' : isExpired ? 'Expired' : 'Active';
+  return {
+    id: pass.id,
+    label: pass.label,
+    codePreview: pass.codePreview,
+    status: effectiveStatus,
+    maxUses: pass.maxUses,
+    usedCount: pass.usedCount,
+    durationHours: pass.durationHours,
+    expiresAt: pass.expiresAt,
+    createdAt: pass.createdAt,
+    createdBy: pass.createdBy,
+    lastUsedAt: pass.lastUsedAt
+  };
+}
+
+function revokeGuestSessions(passId?: string): number {
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  let revokedCount = 0;
+  for (const sess of sessionsById.values()) {
+    if (sess.category !== 'Guest' || sess.status !== 'online') continue;
+    if (passId && sess.guestPassId !== passId) continue;
+    revokedSessionIds.add(sess.sessionId);
+    const start = new Date(sess.loginAt).getTime();
+    sess.status = 'logged_out';
+    sess.logoutAt = nowIso;
+    sess.durationSec = Math.max(0, Math.round((now - start) / 1000));
+    revokedCount += 1;
+  }
+  return revokedCount;
 }
 
 function getEnvAdminCredentials(): { username: string; password: string } | null {
@@ -584,11 +736,18 @@ function createPortalSession(
     department: string;
     unitScope: string;
   },
-  userAgent: string | undefined
-): { token: string; sessionId: string } {
-  const sessionId = `psess_${crypto.randomBytes(10).toString('hex')}`;
+  userAgent: string | undefined,
+  options?: {
+    ttlSec?: number;
+    guestPassId?: string;
+    guestPassLabel?: string;
+  }
+): { token: string; sessionId: string; expiresAt: string } {
+  const sessionId = `${account.category === 'Guest' ? 'gsess' : 'psess'}_${crypto.randomBytes(10).toString('hex')}`;
   const nowSec = Math.floor(Date.now() / 1000);
+  const ttlSec = Math.max(300, Math.min(24 * 60 * 60, options?.ttlSec || SESSION_TTL_SEC));
   const nowIso = new Date().toISOString();
+  const expiresAtIso = new Date((nowSec + ttlSec) * 1000).toISOString();
 
   const record: PortalSessionRecord = {
     sessionId,
@@ -603,7 +762,10 @@ function createPortalSession(
     device: detectDeviceFromUserAgent(userAgent),
     loginAt: nowIso,
     logoutAt: null,
-    durationSec: 0
+    durationSec: 0,
+    ...(options?.guestPassId ? { guestPassId: options.guestPassId } : {}),
+    ...(options?.guestPassLabel ? { guestPassLabel: options.guestPassLabel } : {}),
+    expiresAt: expiresAtIso
   };
   sessionsById.set(sessionId, record);
 
@@ -613,10 +775,12 @@ function createPortalSession(
     category: account.category,
     sid: sessionId,
     iat: nowSec,
-    exp: nowSec + SESSION_TTL_SEC
+    exp: nowSec + ttlSec,
+    ...(options?.guestPassId ? { guestPassId: options.guestPassId } : {}),
+    ...(account.category === 'Guest' ? { guestName: account.displayName } : {})
   });
 
-  return { token, sessionId };
+  return { token, sessionId, expiresAt: expiresAtIso };
 }
 
 function authenticatePortalRequest(req: express.Request): TokenPayload | null {
@@ -624,6 +788,21 @@ function authenticatePortalRequest(req: express.Request): TokenPayload | null {
   if (!token) return null;
   const payload = verifyToken(token);
   if (!payload) return null;
+
+  // Live validation for time-limited Guest sessions
+  if (payload.category === 'Guest') {
+    if (!guestConfig.enabled) return null;
+    const sess = sessionsById.get(payload.sid);
+    if (!sess || sess.status !== 'online') return null;
+    if (payload.guestPassId) {
+      const pass = guestPassesById.get(payload.guestPassId);
+      if (!pass || pass.status !== 'Active' || new Date(pass.expiresAt).getTime() <= Date.now()) {
+        return null;
+      }
+    }
+    return payload;
+  }
+
   // Re-verify live account status & role so revoked/disabled accounts lose access immediately
   const envAdmin = getEnvAdminCredentials();
   if (envAdmin && payload.username === envAdmin.username) {
@@ -725,12 +904,18 @@ async function startServer() {
   app.use(express.json({ limit: '16kb' }));
   app.get('/healthz', (_req, res) => res.status(200).json({ ok: true, service: 'turag-planning-auth' }));
 
-  // 1. Check whether initial first-run portal credentials need to be claimed
+  // 1. Check whether initial first-run portal credentials need to be claimed & whether Guest Login is enabled
   app.get('/api/auth/status', (_req, res) => {
     const envConfigured = Boolean(getEnvAdminCredentials());
     res.json({
       setupRequired: !isPortalConfigured(),
-      envConfigured
+      envConfigured,
+      guestAccess: {
+        enabled: guestConfig.enabled,
+        requirePassCode: guestConfig.requirePassCode,
+        defaultDurationHours: guestConfig.defaultDurationHours,
+        welcomeNote: guestConfig.welcomeNote
+      }
     });
   });
 
@@ -786,7 +971,14 @@ async function startServer() {
     accountsByUsername.set(username, adminAccount);
 
     setupClaimed = true;
-    await persistenceDb.collection('portalMeta').doc('global').set({ setupClaimed: true, updatedAt: new Date().toISOString() });
+    try {
+      await persistenceDb
+        .collection('portalMeta')
+        .doc('global')
+        .set({ setupClaimed: true, updatedAt: new Date().toISOString() });
+    } catch (error) {
+      console.error('Could not persist portalMeta/global:', error);
+    }
     const { token, sessionId } = createPortalSession(adminAccount, req.headers['user-agent']);
     setPortalSessionCookie(res, token);
     await flushPortalPersistence();
@@ -898,6 +1090,36 @@ async function startServer() {
     const payload = authenticatePortalRequest(req);
     if (!payload || !rawToken) {
       res.status(401).json({ error: 'Not authenticated.' });
+      return;
+    }
+
+    if (payload.category === 'Guest') {
+      const sess = sessionsById.get(payload.sid);
+      if (!sess || sess.status !== 'online') {
+        clearPortalSessionCookie(res);
+        res.status(401).json({ error: 'Guest session expired or revoked.' });
+        return;
+      }
+      const guestProfile: PortalAccountResponse = {
+        uid: payload.sub,
+        username: payload.username,
+        employeeId: 'GUEST',
+        displayName: sess.userName || payload.guestName || 'Guest Visitor',
+        email: sess.email || 'guest@turag.local',
+        phone: '',
+        designation: defaultDesignationForCategory('Guest'),
+        department: sess.department || defaultDepartmentForCategory('Guest'),
+        unitScope: sess.unitScope || defaultUnitScopeForCategory('Guest'),
+        category: 'Guest',
+        status: 'Active',
+        passwordSet: false,
+        passwordUpdatedAt: null,
+        source: 'admin_created',
+        createdAt: sess.loginAt,
+        updatedAt: sess.loginAt,
+        lastLoginAt: sess.loginAt
+      };
+      res.json({ user: guestProfile, sessionId: payload.sid, token: rawToken });
       return;
     }
 
@@ -1172,6 +1394,310 @@ async function startServer() {
     sessionsById.delete(sessionId);
     await flushPortalPersistence();
     res.json({ ok: true });
+  });
+
+  // 11. Public: Guest sign-in (strictly gated by Admin guest access settings & optional pass code)
+  app.post('/api/auth/guest-login', async (req, res) => {
+    const clientIp = getClientIp(req);
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many guest sign-in attempts. Please wait a few minutes and try again.'
+      });
+      return;
+    }
+
+    if (!guestConfig.enabled) {
+      res.status(403).json({
+        error: 'Guest access is currently disabled by the Administrator.'
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const rawGuestName = sanitizeText(body?.guestName, 60);
+    const normalizedCode = normalizeGuestCode(body?.passCode);
+
+    let matchedPass: GuestPassRecord | null = null;
+    if (guestConfig.requirePassCode || normalizedCode.length > 0) {
+      if (!normalizedCode || normalizedCode.length < 4 || normalizedCode.length > 64) {
+        recordFailedAttempt(clientIp);
+        res.status(400).json({ error: 'Please enter a valid Guest Access Code provided by Admin.' });
+        return;
+      }
+
+      const nowMs = Date.now();
+      for (const pass of guestPassesById.values()) {
+        if (pass.status !== 'Active') continue;
+        if (new Date(pass.expiresAt).getTime() <= nowMs) continue;
+        if (verifyPasswordHash(normalizedCode, pass.salt, pass.codeHash)) {
+          matchedPass = pass;
+          break;
+        }
+      }
+
+      if (!matchedPass) {
+        recordFailedAttempt(clientIp);
+        res.status(401).json({ error: 'Invalid, revoked, or expired Guest Access Code.' });
+        return;
+      }
+
+      if (matchedPass.maxUses > 0 && matchedPass.usedCount >= matchedPass.maxUses) {
+        res.status(403).json({
+          error: 'This Guest Access Pass has reached its maximum number of uses. Please request a new pass from Admin.'
+        });
+        return;
+      }
+    }
+
+    clearFailedAttempts(clientIp);
+    const nowIso = new Date().toISOString();
+    if (matchedPass) {
+      matchedPass.usedCount += 1;
+      matchedPass.lastUsedAt = nowIso;
+    }
+
+    const shortId = crypto.randomBytes(3).toString('hex');
+    const guestDisplayName =
+      rawGuestName || (matchedPass ? `${matchedPass.label} (Guest)` : `Guest Visitor #${shortId.slice(0, 4).toUpperCase()}`);
+    const guestUsername = `guest_${shortId}`;
+    const guestUid = `guest_${crypto.randomBytes(6).toString('hex')}`;
+    const durationHours = matchedPass?.durationHours || guestConfig.defaultDurationHours || 4;
+    const ttlSec = Math.min(24, Math.max(1, durationHours)) * 3600;
+
+    const guestProfile: PortalAccountResponse = {
+      uid: guestUid,
+      username: guestUsername,
+      employeeId: matchedPass ? `PASS-${matchedPass.codePreview.slice(-4)}` : 'GUEST',
+      displayName: guestDisplayName,
+      email: `${guestUsername}@guest.turag.local`,
+      phone: '',
+      designation: defaultDesignationForCategory('Guest'),
+      department: matchedPass ? `Guest · ${matchedPass.label}` : 'Guest Visitor',
+      unitScope: 'Read-Only Preview',
+      category: 'Guest',
+      status: 'Active',
+      passwordSet: false,
+      passwordUpdatedAt: null,
+      source: 'admin_created',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastLoginAt: nowIso
+    };
+
+    const { token, sessionId, expiresAt } = createPortalSession(
+      {
+        uid: guestProfile.uid,
+        username: guestProfile.username,
+        displayName: guestProfile.displayName,
+        email: guestProfile.email,
+        category: 'Guest',
+        department: guestProfile.department,
+        unitScope: guestProfile.unitScope
+      },
+      req.headers['user-agent'],
+      {
+        ttlSec,
+        guestPassId: matchedPass?.id,
+        guestPassLabel: matchedPass?.label
+      }
+    );
+
+    setPortalSessionCookie(res, token);
+    await flushPortalPersistence();
+    res.json({ token, sessionId, expiresAt, user: guestProfile });
+  });
+
+  // 12. Admin-only: get Guest Access configuration & Admin-issued passes
+  app.get('/api/auth/guest-config', async (req, res) => {
+    const admin = await authenticateAdminRequest(req);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+
+    const passes = Array.from(guestPassesById.values())
+      .map(resolveGuestPassForResponse)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const activeGuestSessionsCount = Array.from(sessionsById.values()).filter(
+      s => s.category === 'Guest' && s.status === 'online'
+    ).length;
+
+    res.json({
+      config: guestConfig,
+      passes,
+      activeGuestSessionsCount
+    });
+  });
+
+  // 13. Admin-only: update Guest Access policy (toggle ON/OFF, pass code mode, duration, welcome note)
+  app.patch('/api/auth/guest-config', async (req, res) => {
+    const admin = await authenticateAdminRequest(req);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const wasEnabled = guestConfig.enabled;
+    const nextEnabled =
+      typeof body?.enabled === 'boolean' ? body.enabled : guestConfig.enabled;
+    const nextRequirePassCode =
+      typeof body?.requirePassCode === 'boolean'
+        ? body.requirePassCode
+        : guestConfig.requirePassCode;
+    const rawDuration = Number(body?.defaultDurationHours);
+    const nextDurationHours =
+      Number.isFinite(rawDuration) && rawDuration >= 1 && rawDuration <= 24
+        ? Math.round(rawDuration)
+        : guestConfig.defaultDurationHours;
+    const nextWelcomeNote =
+      typeof body?.welcomeNote === 'string'
+        ? sanitizeText(body.welcomeNote, 220) || 'Read-only guest preview authorized by Turag Admin.'
+        : guestConfig.welcomeNote;
+
+    guestConfig = {
+      enabled: nextEnabled,
+      requirePassCode: nextRequirePassCode,
+      defaultDurationHours: nextDurationHours,
+      welcomeNote: nextWelcomeNote,
+      updatedAt: new Date().toISOString(),
+      updatedBy: admin.username || admin.email
+    };
+
+    let revokedCount = 0;
+    if (wasEnabled && !nextEnabled) {
+      revokedCount = revokeGuestSessions();
+    }
+
+    await persistGuestConfig();
+    await flushPortalPersistence();
+    res.json({ config: guestConfig, revokedCount });
+  });
+
+  // 14. Admin-only: generate a new time-limited Guest Access Pass (returns plaintext code ONCE)
+  app.post('/api/auth/guest-passes', async (req, res) => {
+    const admin = await authenticateAdminRequest(req);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const label = sanitizeText(body?.label, 80) || 'Guest Visitor Pass';
+    const rawExpiresHours = Number(body?.expiresInHours);
+    const expiresInHours =
+      Number.isFinite(rawExpiresHours) && rawExpiresHours >= 1 && rawExpiresHours <= 24 * 90
+        ? Math.round(rawExpiresHours)
+        : 24;
+    const rawDurationHours = Number(body?.durationHours);
+    const durationHours =
+      Number.isFinite(rawDurationHours) && rawDurationHours >= 1 && rawDurationHours <= 24
+        ? Math.round(rawDurationHours)
+        : guestConfig.defaultDurationHours;
+    const rawMaxUses = Number(body?.maxUses);
+    const maxUses =
+      Number.isFinite(rawMaxUses) && rawMaxUses >= 0 && rawMaxUses <= 500
+        ? Math.round(rawMaxUses)
+        : 5;
+
+    const customCode = normalizeGuestCode(body?.customCode);
+    if (customCode.length > 0 && (customCode.length < 6 || customCode.length > 32)) {
+      res.status(400).json({ error: 'Custom pass code must be between 6 and 32 characters.' });
+      return;
+    }
+
+    const plainCode = customCode || generateGuestPassCode();
+    const hashed = hashPassword(plainCode);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + expiresInHours * 3600 * 1000).toISOString();
+    const passId = `gpass_${crypto.randomBytes(8).toString('hex')}`;
+
+    const record: GuestPassRecord = {
+      id: passId,
+      label,
+      codePreview: maskGuestPassCode(plainCode),
+      salt: hashed.salt,
+      codeHash: hashed.hash,
+      status: 'Active',
+      maxUses,
+      usedCount: 0,
+      durationHours,
+      expiresAt,
+      createdAt: nowIso,
+      createdBy: admin.username || admin.email,
+      lastUsedAt: null
+    };
+
+    guestPassesById.set(passId, record);
+
+    // Automatically ensure Guest Access is enabled when Admin creates a pass if requested
+    if (body?.autoEnable === true && !guestConfig.enabled) {
+      guestConfig = {
+        ...guestConfig,
+        enabled: true,
+        updatedAt: nowIso,
+        updatedBy: admin.username || admin.email
+      };
+      await persistGuestConfig();
+    }
+
+    await flushPortalPersistence();
+    res.status(201).json({
+      pass: resolveGuestPassForResponse(record),
+      plainCode,
+      config: guestConfig
+    });
+  });
+
+  // 15. Admin-only: revoke a Guest Access Pass & disconnect active sessions using it
+  app.patch('/api/auth/guest-passes/:passId/revoke', async (req, res) => {
+    const admin = await authenticateAdminRequest(req);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+    const passId = sanitizeText(req.params.passId, 80);
+    const pass = guestPassesById.get(passId);
+    if (!pass) {
+      res.status(404).json({ error: 'Guest pass not found.' });
+      return;
+    }
+    pass.status = 'Revoked';
+    const revokedCount = revokeGuestSessions(passId);
+    await flushPortalPersistence();
+    res.json({ pass: resolveGuestPassForResponse(pass), revokedCount });
+  });
+
+  // 16. Admin-only: delete a Guest Access Pass
+  app.delete('/api/auth/guest-passes/:passId', async (req, res) => {
+    const admin = await authenticateAdminRequest(req);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+    const passId = sanitizeText(req.params.passId, 80);
+    if (!guestPassesById.has(passId)) {
+      res.status(404).json({ error: 'Guest pass not found.' });
+      return;
+    }
+    const revokedCount = revokeGuestSessions(passId);
+    guestPassesById.delete(passId);
+    await flushPortalPersistence();
+    res.json({ ok: true, revokedCount });
+  });
+
+  // 17. Admin-only: revoke all currently active Guest sessions immediately
+  app.post('/api/auth/guest-sessions/revoke-all', async (req, res) => {
+    const admin = await authenticateAdminRequest(req);
+    if (!admin) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+    const revokedCount = revokeGuestSessions();
+    await flushPortalPersistence();
+    res.json({ ok: true, revokedCount });
   });
 
   // Vite middleware in development, static dist in production

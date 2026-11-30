@@ -20,6 +20,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../../firebase';
 import { AccessRole } from '../../types';
 import { apiUrl, isStaticHostWithoutApi } from '../../utils/apiUrl';
+import { GuestAccessManager } from './GuestAccessManager';
 import {
   Activity,
   AlertCircle,
@@ -50,6 +51,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Ticket,
   Trash2,
   UserCheck,
   UserCog,
@@ -57,8 +59,8 @@ import {
   X
 } from 'lucide-react';
 
-type UcpTab = 'directory' | 'permissions' | 'sessions';
-type SessionCategory = 'admin' | 'management' | 'user';
+type UcpTab = 'directory' | 'guest' | 'permissions' | 'sessions';
+type SessionCategory = 'admin' | 'management' | 'user' | 'guest';
 type CategoryFilter = 'all' | SessionCategory;
 type PanelFilter = 'all' | LoginCategory;
 type StatusFilter = 'all' | 'online' | 'logged_out';
@@ -189,6 +191,15 @@ const PANEL_META: Record<
       'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30',
     activeBtnClass: 'bg-emerald-600 text-white',
     accentText: 'text-emerald-600 dark:text-emerald-400'
+  },
+  Guest: {
+    title: 'Guest Panel',
+    shortTitle: 'Guest',
+    subtitle: 'Direct passwordless guest access with full planning module controls (UCP stays Admin-only)',
+    badgeClass:
+      'bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/30',
+    activeBtnClass: 'bg-amber-600 text-white',
+    accentText: 'text-amber-600 dark:text-amber-400'
   }
 };
 
@@ -198,75 +209,86 @@ const PERMISSION_MATRIX: {
   admin: 'Full Control' | 'View & Export' | 'View Only' | 'No Access';
   management: 'Full Control' | 'View & Export' | 'View Only' | 'No Access';
   user: 'Full Control' | 'View & Export' | 'View Only' | 'No Access';
+  guest: 'Full Control' | 'View & Export' | 'View Only' | 'No Access';
 }[] = [
   {
     module: 'Planning Board & Gantt',
     description: 'Schedule allocation, style drag-drop, split PO, and line balancing',
     admin: 'Full Control',
     management: 'View & Export',
-    user: 'View Only'
+    user: 'View Only',
+    guest: 'Full Control'
   },
   {
     module: 'Planning Grid & Reports',
     description: 'KPI dashboard, target vs actual efficiency, and Excel exports',
     admin: 'Full Control',
     management: 'View & Export',
-    user: 'View & Export'
+    user: 'View & Export',
+    guest: 'Full Control'
   },
   {
     module: 'Line Allocation Engine',
     description: 'Automated capacity simulation and line assignments',
     admin: 'Full Control',
     management: 'View Only',
-    user: 'View Only'
+    user: 'View Only',
+    guest: 'Full Control'
   },
   {
     module: 'IE & CAD / Operation Bulletin',
     description: 'SMV bulletins, operator skill matrix, and learning curve forecasts',
     admin: 'Full Control',
     management: 'View & Export',
-    user: 'View Only'
+    user: 'View Only',
+    guest: 'Full Control'
   },
   {
     module: 'Order Database & Excel Upload',
     description: 'Create, import, edit, and synchronize buyer PO schedules',
     admin: 'Full Control',
     management: 'View & Export',
-    user: 'View Only'
+    user: 'View Only',
+    guest: 'Full Control'
   },
   {
     module: 'Master Data & Style Library',
     description: 'Factory lines, machines, buyers, styles, and calendar holidays',
     admin: 'Full Control',
     management: 'View Only',
-    user: 'View Only'
+    user: 'View Only',
+    guest: 'Full Control'
   },
   {
     module: 'Audit Trail',
     description: 'System-wide change history and operator timestamps',
     admin: 'Full Control',
     management: 'View & Export',
-    user: 'View Only'
+    user: 'View Only',
+    guest: 'Full Control'
   },
   {
-    module: 'UCP — User Control Panel',
-    description: 'Create/edit users, assign Admin/Management/User panels, reset passwords',
+    module: 'UCP — User Control & Guest Access',
+    description: 'Create/edit users, assign panels, issue/revoke Guest Passes, reset passwords',
     admin: 'Full Control',
     management: 'No Access',
-    user: 'No Access'
+    user: 'No Access',
+    guest: 'No Access'
   }
 ];
 
 function mapCategoryToSessionKey(category: LoginCategory): SessionCategory {
   if (category === 'Admin') return 'admin';
   if (category === 'User') return 'user';
+  if (category === 'Guest') return 'guest';
   return 'management';
 }
 
 function categorySortOrder(cat: LoginCategory): number {
   if (cat === 'Admin') return 0;
   if (cat === 'Management') return 1;
-  return 2;
+  if (cat === 'User') return 2;
+  return 3;
 }
 
 function formatDateParts(ts?: Timestamp | string | null): { time: string; date: string; ms: number } {
@@ -331,9 +353,11 @@ export const UserControlWorkspace: React.FC = () => {
     firebaseUser,
     profile,
     activeCategory,
+    guestAccessStatus,
     isAuthorizedAdmin,
     isBootstrappedAdmin,
     getAdminAuthHeader,
+    refreshPortalStatus,
     updateUserCategory,
     updateFirestoreUserProfile
   } = useAuth();
@@ -438,7 +462,7 @@ export const UserControlWorkspace: React.FC = () => {
             durationSec: item.durationSec || 0,
             status: item.status === 'online' ? 'online' : 'logged_out',
             device: item.device || 'Desktop · Browser',
-            authMethod: 'UCP Portal Password'
+            authMethod: item.category === 'Guest' ? 'Admin Guest Pass' : 'UCP Portal Password'
           };
         });
         setPortalSessions(mapped);
@@ -629,7 +653,8 @@ export const UserControlWorkspace: React.FC = () => {
     return {
       admin: calc('admin'),
       management: calc('management'),
-      user: calc('user')
+      user: calc('user'),
+      guest: calc('guest')
     };
   }, [computedSessions]);
 
@@ -1061,7 +1086,14 @@ export const UserControlWorkspace: React.FC = () => {
   const handleExportSessionsExcel = () => {
     const rows = filteredSessions.map((s, idx) => ({
       '#': idx + 1,
-      Panel: s.category === 'admin' ? 'Admin' : s.category === 'user' ? 'User' : 'Management',
+      Panel:
+        s.category === 'admin'
+          ? 'Admin'
+          : s.category === 'user'
+            ? 'User'
+            : s.category === 'guest'
+              ? 'Guest'
+              : 'Management',
       'User Name': s.userName,
       'Username / Email': s.handle,
       Department: s.department,
@@ -1134,6 +1166,12 @@ export const UserControlWorkspace: React.FC = () => {
       title: '3. User Panel Login Records',
       subtitle: 'Standard floor operator, IE support, and production tracking sessions',
       icon: <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+    },
+    {
+      key: 'guest',
+      title: '4. Guest Access Login Records',
+      subtitle: 'Time-limited read-only visitor sessions authorized via Admin Guest Login',
+      icon: <Ticket className="w-4 h-4 text-amber-600 dark:text-amber-400" />
     }
   ];
 
@@ -1176,15 +1214,17 @@ export const UserControlWorkspace: React.FC = () => {
                   ? 'Full Admin Control active'
                   : accessRole === 'Management'
                     ? 'Previewing Management Panel (read-only executive view)'
-                    : 'Previewing User Panel (standard operational view)'}
+                    : accessRole === 'Guest'
+                      ? 'Previewing Guest View (read-only external visitor mode)'
+                      : 'Previewing User Panel (standard operational view)'}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Workspace Preview Switcher for all 3 Panels */}
+            {/* Workspace Preview Switcher for all 4 Panels */}
             <div className="inline-flex items-center p-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] gap-0.5">
-              {(['Admin', 'Management', 'User'] as AccessRole[]).map(role => {
+              {(['Admin', 'Management', 'User', 'Guest'] as AccessRole[]).map(role => {
                 const active = accessRole === role;
                 return (
                   <button
@@ -1214,7 +1254,11 @@ export const UserControlWorkspace: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => openCreateUserModal(panelFilter === 'all' ? 'User' : panelFilter)}
+              onClick={() =>
+                openCreateUserModal(
+                  panelFilter === 'all' || panelFilter === 'Guest' ? 'User' : panelFilter
+                )
+              }
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#009080] hover:bg-[#007a6c] text-white transition-colors cursor-pointer whitespace-nowrap shadow-xs"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1231,18 +1275,27 @@ export const UserControlWorkspace: React.FC = () => {
                 id: 'directory' as UcpTab,
                 label: 'User Directory & Passwords',
                 icon: <Users className="w-3.5 h-3.5" />,
-                count: allUsers.length
+                badge: String(allUsers.length)
+              },
+              {
+                id: 'guest' as UcpTab,
+                label: 'Guest Login Access',
+                icon: <Ticket className="w-3.5 h-3.5" />,
+                badge: guestAccessStatus.enabled ? 'ON' : 'OFF',
+                badgeActiveClass: guestAccessStatus.enabled
+                  ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                  : undefined
               },
               {
                 id: 'permissions' as UcpTab,
-                label: 'Panel Permissions (Admin / Management / User)',
+                label: 'Panel Permissions',
                 icon: <SlidersHorizontal className="w-3.5 h-3.5" />
               },
               {
                 id: 'sessions' as UcpTab,
                 label: 'Login & Session Monitor',
                 icon: <Activity className="w-3.5 h-3.5" />,
-                count: computedSessions.filter(s => s.status === 'online').length
+                badge: String(computedSessions.filter(s => s.status === 'online').length)
               }
             ].map(tab => {
               const active = activeSubTab === tab.id;
@@ -1259,15 +1312,15 @@ export const UserControlWorkspace: React.FC = () => {
                 >
                   {tab.icon}
                   <span>{tab.label}</span>
-                  {tab.count !== undefined && (
+                  {tab.badge !== undefined && (
                     <span
                       className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                         active
                           ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
-                          : 'bg-[var(--color-surface-3)] text-[var(--color-text)]'
+                          : tab.badgeActiveClass || 'bg-[var(--color-surface-3)] text-[var(--color-text)]'
                       }`}
                     >
-                      {tab.count}
+                      {tab.badge}
                     </span>
                   )}
                 </button>
@@ -1323,7 +1376,7 @@ export const UserControlWorkspace: React.FC = () => {
         <>
           {/* 3-Panel Role Cards (Admin / Management / User) */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {(['Admin', 'Management', 'User'] as LoginCategory[]).map(cat => {
+            {(['Admin', 'Management', 'User'] as const).map(cat => {
               const meta = PANEL_META[cat];
               const stat = panelStats[cat];
               const selected = panelFilter === cat;
@@ -1478,7 +1531,11 @@ export const UserControlWorkspace: React.FC = () => {
                           <p>No user accounts match the current filter.</p>
                           <button
                             type="button"
-                            onClick={() => openCreateUserModal(panelFilter === 'all' ? 'User' : panelFilter)}
+                            onClick={() =>
+                              openCreateUserModal(
+                                panelFilter === 'all' || panelFilter === 'Guest' ? 'User' : panelFilter
+                              )
+                            }
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#009080] hover:bg-[#007a6c] text-white text-xs font-semibold cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -1762,6 +1819,19 @@ export const UserControlWorkspace: React.FC = () => {
         </>
       )}
 
+      {/* ==================== TAB 1B: ADMIN GUEST LOGIN ACCESS ==================== */}
+      {activeSubTab === 'guest' && (
+        <GuestAccessManager
+          getAdminAuthHeader={getAdminAuthHeader}
+          onSessionsChanged={() => {
+            void loadPortalData();
+            void refreshPortalStatus();
+          }}
+          onFeedback={setFeedback}
+          logAction={logAction}
+        />
+      )}
+
       {/* ==================== TAB 2: ROLE PANEL PERMISSIONS MATRIX ==================== */}
       {activeSubTab === 'permissions' && (
         <div className="space-y-4">
@@ -1772,7 +1842,7 @@ export const UserControlWorkspace: React.FC = () => {
                   Module Access Matrix by User Panel
                 </h2>
                 <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                  Defines ERP capabilities enforced across Admin, Management, and User accounts.
+                  Defines ERP capabilities enforced across Admin, Management, User, and Guest accounts.
                 </p>
               </div>
               <Shield className="w-4 h-4 text-[#009080]" />
@@ -1786,6 +1856,7 @@ export const UserControlWorkspace: React.FC = () => {
                     <th className="py-2.5 px-4 text-center">Admin Panel</th>
                     <th className="py-2.5 px-4 text-center">Management Panel</th>
                     <th className="py-2.5 px-4 text-center">User Panel</th>
+                    <th className="py-2.5 px-4 text-center">Guest Panel</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border)] text-xs">
@@ -1836,6 +1907,9 @@ export const UserControlWorkspace: React.FC = () => {
                         <td className="py-3 px-4 text-center whitespace-nowrap">
                           {renderLevel(row.user)}
                         </td>
+                        <td className="py-3 px-4 text-center whitespace-nowrap">
+                          {renderLevel(row.guest)}
+                        </td>
                       </tr>
                     );
                   })}
@@ -1877,8 +1951,8 @@ export const UserControlWorkspace: React.FC = () => {
               </div>
             </div>
 
-            {/* 3 Panel Session Summary Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {/* 4 Panel Session Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className="bg-[var(--color-surface-2)]/70 border border-[var(--color-border)] rounded-lg p-4 flex flex-col justify-between gap-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide uppercase text-[#009080]">
@@ -1938,6 +2012,26 @@ export const UserControlWorkspace: React.FC = () => {
                   </span>
                 </div>
               </div>
+
+              <div className="bg-[var(--color-surface-2)]/70 border border-[var(--color-border)] rounded-lg p-4 flex flex-col justify-between gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide uppercase text-amber-600 dark:text-amber-400">
+                    <Ticket className="w-3.5 h-3.5" />
+                    <span>Guest Sessions</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                    {categoryStats.guest.online} Active
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[24px] font-extrabold text-[var(--color-text)] leading-none tabular-nums">
+                    {categoryStats.guest.totalSessions}
+                  </span>
+                  <span className="text-[12px] font-mono text-[var(--color-text-muted)]">
+                    Stay: {formatDurationFull(categoryStats.guest.totalDurationSec)}
+                  </span>
+                </div>
+              </div>
             </div>
 
             {/* Session Filters */}
@@ -1947,7 +2041,8 @@ export const UserControlWorkspace: React.FC = () => {
                   { id: 'all' as CategoryFilter, label: 'All Panels' },
                   { id: 'admin' as CategoryFilter, label: 'Admin' },
                   { id: 'management' as CategoryFilter, label: 'Management' },
-                  { id: 'user' as CategoryFilter, label: 'User' }
+                  { id: 'user' as CategoryFilter, label: 'User' },
+                  { id: 'guest' as CategoryFilter, label: 'Guest' }
                 ].map(item => {
                   const active = categoryFilter === item.id;
                   return (

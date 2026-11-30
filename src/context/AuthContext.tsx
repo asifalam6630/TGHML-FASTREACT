@@ -27,9 +27,23 @@ import {
 } from '../firebase';
 import { apiUrl, isStaticHostWithoutApi } from '../utils/apiUrl';
 
-export type LoginCategory = 'Admin' | 'Management' | 'User';
+export type LoginCategory = 'Admin' | 'Management' | 'User' | 'Guest';
 export type AccountStatus = 'Active' | 'Disabled';
-export type AuthMethod = 'portal' | 'google' | null;
+export type AuthMethod = 'portal' | 'google' | 'guest' | null;
+
+export interface GuestAccessPublicStatus {
+  enabled: boolean;
+  requirePassCode: boolean;
+  defaultDurationHours: number;
+  welcomeNote: string;
+}
+
+const DEFAULT_GUEST_ACCESS_STATUS: GuestAccessPublicStatus = {
+  enabled: true,
+  requirePassCode: false,
+  defaultDurationHours: 8,
+  welcomeNote: 'Direct guest workspace access with full planning & operational module controls.'
+};
 
 export interface AuthUserProfile {
   uid: string;
@@ -83,6 +97,7 @@ interface AuthContextValue {
   portalApiAvailable: boolean;
   portalSetupRequired: boolean;
   portalStatusLoading: boolean;
+  guestAccessStatus: GuestAccessPublicStatus;
   profile: AuthUserProfile | null;
   activeCategory: LoginCategory | null;
   isAuthorizedAdmin: boolean;
@@ -93,7 +108,9 @@ interface AuthContextValue {
   pendingRoleNotice: PendingRoleNotice | null;
   activeSessionId: string | null;
   getAdminAuthHeader: () => Promise<Record<string, string> | null>;
+  refreshPortalStatus: () => Promise<void>;
   signInWithCredentials: (username: string, password: string) => Promise<void>;
+  signInAsGuest: (guestName?: string, passCode?: string) => Promise<void>;
   setupPortalCredentials: (payload: PortalSetupPayload) => Promise<void>;
   signInWithGoogle: (selectedCategory?: LoginCategory) => Promise<void>;
   confirmManagementFallback: () => Promise<void>;
@@ -137,6 +154,7 @@ function detectDeviceLabel(): string {
 function defaultDeptFor(category: LoginCategory): string {
   if (category === 'Admin') return 'IE & Planning';
   if (category === 'Management') return 'Factory Management';
+  if (category === 'Guest') return 'Guest Visitor';
   return 'Production Floor';
 }
 
@@ -148,6 +166,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [portalApiAvailable, setPortalApiAvailable] = useState<boolean>(() => !isStaticHostWithoutApi());
   const [portalSetupRequired, setPortalSetupRequired] = useState<boolean>(false);
   const [portalStatusLoading, setPortalStatusLoading] = useState<boolean>(() => !isStaticHostWithoutApi());
+  const [guestAccessStatus, setGuestAccessStatus] = useState<GuestAccessPublicStatus>(DEFAULT_GUEST_ACCESS_STATUS);
   const [profile, setProfile] = useState<AuthUserProfile | null>(null);
   const [activeCategory, setActiveCategory] = useState<LoginCategory | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -175,7 +194,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const isAuthorizedAdmin = Boolean(isBootstrappedAdmin || profile?.category === 'Admin');
-  const isAuthenticated = Boolean((firebaseUser || portalToken) && activeCategory);
+  const isAuthenticated = Boolean(
+    (firebaseUser || portalToken || authMethod === 'guest') && activeCategory
+  );
 
   const getAdminAuthHeader = useCallback(async (): Promise<Record<string, string> | null> => {
     if (portalTokenRef.current) {
@@ -198,6 +219,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isStaticHostWithoutApi()) {
       setPortalApiAvailable(false);
       setPortalSetupRequired(false);
+      setGuestAccessStatus(DEFAULT_GUEST_ACCESS_STATUS);
       setPortalStatusLoading(false);
       return;
     }
@@ -206,18 +228,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const resp = await fetch(apiUrl('/api/auth/status'), { credentials: 'include' });
       const contentType = resp.headers.get('content-type') || '';
       if (resp.ok && contentType.includes('application/json')) {
-        const data = (await resp.json()) as { setupRequired?: boolean };
+        const data = (await resp.json()) as {
+          setupRequired?: boolean;
+          guestAccess?: Partial<GuestAccessPublicStatus>;
+        };
         if (typeof data.setupRequired === 'boolean') {
           setPortalApiAvailable(true);
           setPortalSetupRequired(data.setupRequired);
+          if (data.guestAccess) {
+            setGuestAccessStatus({
+              enabled: data.guestAccess.enabled === true,
+              requirePassCode: data.guestAccess.requirePassCode !== false,
+              defaultDurationHours:
+                typeof data.guestAccess.defaultDurationHours === 'number'
+                  ? data.guestAccess.defaultDurationHours
+                  : 4,
+              welcomeNote:
+                typeof data.guestAccess.welcomeNote === 'string' && data.guestAccess.welcomeNote.trim()
+                  ? data.guestAccess.welcomeNote
+                  : DEFAULT_GUEST_ACCESS_STATUS.welcomeNote
+            });
+          } else {
+            setGuestAccessStatus(DEFAULT_GUEST_ACCESS_STATUS);
+          }
           return;
         }
       }
       setPortalApiAvailable(false);
       setPortalSetupRequired(false);
+      setGuestAccessStatus(DEFAULT_GUEST_ACCESS_STATUS);
     } catch {
       setPortalApiAvailable(false);
       setPortalSetupRequired(false);
+      setGuestAccessStatus(DEFAULT_GUEST_ACCESS_STATUS);
     } finally {
       setPortalStatusLoading(false);
     }
@@ -685,6 +728,95 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const enterLocalGuestWorkspace = useCallback((guestName?: string) => {
+    const cleanName = (guestName || '').trim().slice(0, 60) || 'Guest User';
+    const nowIso = new Date().toISOString();
+    portalTokenRef.current = null;
+    setPortalToken(null);
+    setAuthMethod('guest');
+    setProfile({
+      uid: 'guest_workspace',
+      username: 'guest',
+      employeeId: 'GUEST',
+      displayName: cleanName,
+      email: 'guest@turag.local',
+      designation: 'Guest Workspace User',
+      department: 'Guest Access',
+      unitScope: 'All Units',
+      category: 'Guest',
+      status: 'Active',
+      source: 'admin_created',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastLoginAt: nowIso
+    });
+    setActiveCategory('Guest');
+    setActiveSessionId(null);
+    setAuthReady(true);
+  }, []);
+
+  const signInAsGuest = useCallback(
+    async (guestName?: string, passCode?: string) => {
+      setAuthError(null);
+      setPendingRoleNotice(null);
+
+      // On static hosts without a backend API (e.g. GitHub Pages without Cloud Run), enter local Guest Workspace directly
+      if (isStaticHostWithoutApi() || !portalApiAvailable) {
+        enterLocalGuestWorkspace(guestName);
+        return;
+      }
+
+      setIsSigningIn(true);
+      try {
+        const resp = await fetch(apiUrl('/api/auth/guest-login'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: JSON.stringify({
+            guestName: (guestName || '').trim(),
+            passCode: (passCode || '').trim()
+          })
+        });
+        const contentType = resp.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          setPortalApiAvailable(false);
+          enterLocalGuestWorkspace(guestName);
+          return;
+        }
+        const data = (await resp.json()) as {
+          error?: string;
+          token?: string;
+          sessionId?: string;
+          user?: AuthUserProfile;
+        };
+        if (!resp.ok || !data.token || !data.user) {
+          setAuthError(data.error || 'Unable to sign in as Guest.');
+          if (resp.status === 403) {
+            void fetchPortalStatus();
+          }
+          return;
+        }
+
+        portalTokenRef.current = data.token;
+        setPortalToken(data.token);
+        setPortalApiAvailable(true);
+        setAuthMethod('portal');
+        setProfile(data.user);
+        setActiveCategory('Guest');
+        setActiveSessionId(data.sessionId || null);
+        setAuthReady(true);
+      } catch {
+        enterLocalGuestWorkspace(guestName);
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [enterLocalGuestWorkspace, fetchPortalStatus, portalApiAvailable]
+  );
+
   const signInWithGoogle = useCallback(async (selectedCategory?: LoginCategory) => {
     setAuthError(null);
     setPendingRoleNotice(null);
@@ -744,6 +876,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     setPendingRoleNotice(null);
 
+    if (authMethod === 'guest') {
+      setAuthMethod(null);
+      setProfile(null);
+      setActiveCategory(null);
+      setActiveSessionId(null);
+      void fetchPortalStatus();
+      return;
+    }
+
     if (portalTokenRef.current) {
       const tok = portalTokenRef.current;
       portalTokenRef.current = null;
@@ -776,7 +917,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ignore
     }
     await firebaseSignOut(auth);
-  }, [closeActiveFirestoreSession, fetchPortalStatus]);
+  }, [authMethod, closeActiveFirestoreSession, fetchPortalStatus]);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
@@ -949,6 +1090,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         portalApiAvailable,
         portalSetupRequired,
         portalStatusLoading,
+        guestAccessStatus,
         profile,
         activeCategory,
         isAuthorizedAdmin,
@@ -959,7 +1101,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pendingRoleNotice,
         activeSessionId,
         getAdminAuthHeader,
+        refreshPortalStatus: fetchPortalStatus,
         signInWithCredentials,
+        signInAsGuest,
         setupPortalCredentials,
         signInWithGoogle,
         confirmManagementFallback,

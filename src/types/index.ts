@@ -3,7 +3,7 @@
  */
 
 export type UserRole = 'Lead Planner' | 'Merchandiser' | 'Factory Manager' | 'IE Engineer';
-export type AccessRole = 'Admin' | 'Management' | 'User' | 'Data Recorder';
+export type AccessRole = 'Admin' | 'Management' | 'User' | 'Guest' | 'Data Recorder';
 
 export type ThemeMode = 'light' | 'dark' | 'navy' | 'emerald' | 'charcoal' | 'amber' | 'system';
 

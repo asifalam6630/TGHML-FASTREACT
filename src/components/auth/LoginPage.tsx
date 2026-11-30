@@ -1,15 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   User,
   Lock,
   Eye,
   EyeOff,
   ArrowRight,
+  ArrowLeft,
   AlertCircle,
   LogOut,
   Sun,
   Moon,
-  Loader2
+  Loader2,
+  KeyRound,
+  Ticket
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
@@ -22,7 +25,9 @@ export const LoginPage: React.FC = () => {
     portalApiAvailable,
     portalSetupRequired,
     portalStatusLoading,
+    guestAccessStatus,
     signInWithCredentials,
+    signInAsGuest,
     setupPortalCredentials,
     signInWithGoogle,
     confirmManagementFallback,
@@ -38,12 +43,41 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
 
+  // Admin-controlled Guest Login state
+  const [guestMode, setGuestMode] = useState<boolean>(false);
+  const [guestName, setGuestName] = useState<string>('');
+  const [guestPassCode, setGuestPassCode] = useState<string>('');
+  const [invitedViaLink, setInvitedViaLink] = useState<boolean>(false);
+
   // First-time portal credential setup state (single Username + Password)
   const [setupUsername, setSetupUsername] = useState<string>('admin');
   const [setupPassword, setSetupPassword] = useState<string>('');
   const [showSetupPassword, setShowSetupPassword] = useState<boolean>(false);
 
   const [imgFailed, setImgFailed] = useState<boolean>(false);
+
+  // Auto-open Guest Login if opened via an Admin-generated ?guest=CODE invite link, then scrub URL immediately
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const rawGuestCode = params.get('guest');
+      if (rawGuestCode !== null) {
+        const cleaned = rawGuestCode.trim().toUpperCase().slice(0, 64);
+        if (cleaned) {
+          setGuestPassCode(cleaned);
+        }
+        setGuestMode(true);
+        setInvitedViaLink(true);
+        params.delete('guest');
+        const nextSearch = params.toString();
+        const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, document.title, cleanUrl);
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, []);
 
   const isDark = theme !== 'light';
 
@@ -55,6 +89,12 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     if (isSigningIn) return;
     void signInWithCredentials(username, password);
+  };
+
+  const handleGuestSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSigningIn) return;
+    void signInAsGuest(guestName, guestPassCode);
   };
 
   const handleSetupSubmit = (e: React.FormEvent) => {
@@ -208,8 +248,19 @@ export const LoginPage: React.FC = () => {
               )}
             </button>
 
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={() => void signInAsGuest('Guest User')}
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100/80 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Ticket className="w-4 h-4 shrink-0" />
+              <span>Continue as Guest (Direct Access)</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
+
             <p className="text-[11.5px] text-center text-slate-500 dark:text-slate-400 leading-relaxed">
-              Sign in directly with your authorized Google account. To also enable username &amp; password sign-in on GitHub Pages, configure <code className="font-mono text-slate-700 dark:text-slate-300">VITE_API_BASE_URL</code> with your deployed Cloud Run API URL.
+              Sign in with Google, or enter directly in Guest Mode with full planning access. Configure <code className="font-mono text-slate-700 dark:text-slate-300">VITE_API_BASE_URL</code> for staff username &amp; password sign-in.
             </p>
           </div>
         ) : portalSetupRequired ? (
@@ -313,6 +364,124 @@ export const LoginPage: React.FC = () => {
               </button>
             </div>
           </form>
+        ) : guestMode ? (
+          /* Admin-Authorized Guest Access Login Form */
+          <form onSubmit={handleGuestSubmit} className="space-y-4">
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs leading-relaxed">
+              <Ticket className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-semibold">
+                  Guest Mode (Full Planning Access · Up to {guestAccessStatus.defaultDurationHours}h)
+                </div>
+                <div className="opacity-90 mt-0.5">{guestAccessStatus.welcomeNote}</div>
+              </div>
+            </div>
+
+            {!guestAccessStatus.enabled ? (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs leading-relaxed">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Guest login is currently disabled by the Administrator. Please ask your Admin to enable Guest Access in UCP.
+                </span>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label
+                    htmlFor="guest-name"
+                    className="block text-[13.5px] font-semibold text-slate-700 dark:text-slate-200 mb-1.5"
+                  >
+                    Your Name <span className="text-xs font-normal text-slate-400">(Optional)</span>
+                  </label>
+                  <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#edf3fc] dark:bg-slate-800/90 border-2 border-slate-200/90 dark:border-slate-700 focus-within:border-[#009080] transition-colors">
+                    <User className="w-[18px] h-[18px] text-slate-400 shrink-0" />
+                    <input
+                      id="guest-name"
+                      type="text"
+                      maxLength={60}
+                      value={guestName}
+                      onChange={e => {
+                        setGuestName(e.target.value);
+                        if (authError) clearAuthError();
+                      }}
+                      placeholder="e.g. Buyer Visitor / Guest Name"
+                      className="w-full bg-transparent text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {(guestAccessStatus.requirePassCode || invitedViaLink || guestPassCode.length > 0) && (
+                  <div>
+                    <label
+                      htmlFor="guest-pass-code"
+                      className="block text-[13.5px] font-semibold text-slate-700 dark:text-slate-200 mb-1.5"
+                    >
+                      Admin Guest Access Code
+                    </label>
+                    <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#edf3fc] dark:bg-slate-800/90 border-2 border-slate-200/90 dark:border-slate-700 focus-within:border-[#009080] transition-colors">
+                      <KeyRound className="w-[18px] h-[18px] text-slate-400 shrink-0" />
+                      <input
+                        id="guest-pass-code"
+                        type="text"
+                        required={guestAccessStatus.requirePassCode}
+                        maxLength={64}
+                        autoComplete="one-time-code"
+                        value={guestPassCode}
+                        onChange={e => {
+                          setGuestPassCode(e.target.value.toUpperCase());
+                          if (authError) clearAuthError();
+                        }}
+                        placeholder="TG-XXXX-XXXX"
+                        className="w-full bg-transparent font-mono tracking-wider text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {authError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{authError}</span>
+                  </div>
+                )}
+
+                <div className="pt-1">
+                  <button
+                    type="submit"
+                    disabled={isSigningIn}
+                    className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#009080] hover:bg-[#007a6c] disabled:opacity-60 text-white text-[15px] font-semibold transition-colors cursor-pointer shadow-sm whitespace-nowrap"
+                  >
+                    {isSigningIn ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>Entering Guest View…</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Enter as Guest</span>
+                        <ArrowRight className="w-4 h-4 shrink-0" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setGuestMode(false);
+                clearAuthError();
+              }}
+              className="w-full flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Staff Sign-In</span>
+            </button>
+          </form>
         ) : (
           /* Standard Username + Password Sign-In Form (Exact Turag Portal Reference Format) */
           <form onSubmit={handleCredentialsSubmit} className="space-y-4">
@@ -410,9 +579,33 @@ export const LoginPage: React.FC = () => {
           </form>
         )}
 
-        {/* Clean Single Google Sign-In Option (Shown below credentials when portal backend is active) */}
-        {!pendingRoleNotice && portalApiAvailable && (
-          <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-slate-700/80">
+        {/* Secondary Sign-In Options: Direct Guest Mode + Google Sign-In */}
+        {!pendingRoleNotice && portalApiAvailable && !guestMode && (
+          <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-slate-700/80 space-y-2.5">
+            {guestAccessStatus.enabled && (
+              <button
+                type="button"
+                disabled={isSigningIn}
+                onClick={() => {
+                  clearAuthError();
+                  if (guestAccessStatus.requirePassCode) {
+                    setGuestMode(true);
+                  } else {
+                    void signInAsGuest('Guest User');
+                  }
+                }}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100/80 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Ticket className="w-4 h-4 shrink-0" />
+                <span>
+                  {guestAccessStatus.requirePassCode
+                    ? 'Guest Login (Admin Pass Code)'
+                    : 'Continue as Guest (Direct Access)'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            )}
+
             <button
               type="button"
               disabled={isSigningIn}

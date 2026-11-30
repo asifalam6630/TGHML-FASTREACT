@@ -386,7 +386,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [profile?.displayName, firebaseUser?.displayName, activeCategory]);
 
   useEffect(() => {
-    if (activeCategory) {
+    if (activeCategory === 'Guest') {
+      setAccessRoleState('Admin');
+    } else if (activeCategory) {
       setAccessRoleState(activeCategory);
     } else {
       setAccessRoleState('Management');
