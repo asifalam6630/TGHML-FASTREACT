@@ -159,21 +159,29 @@ class FirestoreBackedMap<V extends object> extends Map<string, V> {
     this.pendingWrites.set(key, next);
     return removed;
   }
+  async flushAll(): Promise<void> { await Promise.all(this.pendingWrites.values()); }
 }
 class FirestoreBackedSet extends Set<string> {
+  private pendingWrites = new Map<string, Promise<void>>();
   add(value: string): this {
     super.add(value);
-    void persistenceDb.collection('revokedPortalSessions').doc(value).set({ revokedAt: new Date().toISOString() })
+    const previous = this.pendingWrites.get(value) || Promise.resolve();
+    const next = previous.then(() => persistenceDb.collection('revokedPortalSessions').doc(value)
+      .set({ revokedAt: new Date().toISOString() })).then(() => undefined)
       .catch(error => console.error('Could not persist session revocation:', error));
+    this.pendingWrites.set(value, next);
     return this;
   }
   hydrate(value: string): void { super.add(value); }
   delete(value: string): boolean {
     const removed = super.delete(value);
-    void persistenceDb.collection('revokedPortalSessions').doc(value).delete()
-      .catch(error => console.error('Could not delete session revocation:', error));
+    const previous = this.pendingWrites.get(value) || Promise.resolve();
+    const next = previous.then(() => persistenceDb.collection('revokedPortalSessions').doc(value).delete())
+      .then(() => undefined).catch(error => console.error('Could not delete session revocation:', error));
+    this.pendingWrites.set(value, next);
     return removed;
   }
+  async flushAll(): Promise<void> { await Promise.all(this.pendingWrites.values()); }
 }
 async function hydratePersistentState(): Promise<void> {
   const [accounts, sessions, revoked, meta] = await Promise.all([
@@ -278,6 +286,9 @@ const accountsByUsername = new FirestoreBackedMap<PortalAccount>('portalAccounts
 const sessionsById = new FirestoreBackedMap<PortalSessionRecord>('portalSessions');
 const revokedSessionIds = new FirestoreBackedSet();
 const loginAttemptsByIp = new Map<string, { count: number; resetAt: number }>();
+async function flushPortalPersistence(): Promise<void> {
+  await Promise.all([accountsByUsername.flushAll(), sessionsById.flushAll(), revokedSessionIds.flushAll()]);
+}
 
 let setupClaimed = false;
 
@@ -724,7 +735,7 @@ async function startServer() {
   });
 
   // 2. First-run one-time portal credential claim route
-  app.post('/api/auth/setup', (req, res) => {
+  app.post('/api/auth/setup', async (req, res) => {
     if (isPortalConfigured()) {
       res.status(409).json({
         error: 'Portal credentials have already been configured. Please sign in.'
@@ -775,9 +786,10 @@ async function startServer() {
     accountsByUsername.set(username, adminAccount);
 
     setupClaimed = true;
-    void persistenceDb.collection('portalMeta').doc('global').set({ setupClaimed: true, updatedAt: new Date().toISOString() });
+    await persistenceDb.collection('portalMeta').doc('global').set({ setupClaimed: true, updatedAt: new Date().toISOString() });
     const { token, sessionId } = createPortalSession(adminAccount, req.headers['user-agent']);
     setPortalSessionCookie(res, token);
+    await flushPortalPersistence();
 
     res.status(201).json({
       token,
@@ -787,7 +799,7 @@ async function startServer() {
   });
 
   // 3. Username + Password sign-in (verified strictly on server)
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const clientIp = getClientIp(req);
     if (!checkRateLimit(clientIp)) {
       res.status(429).json({
@@ -843,6 +855,7 @@ async function startServer() {
         if (existing) existing.lastLoginAt = nowIso;
         const { token, sessionId } = createPortalSession(userRecord, req.headers['user-agent']);
         setPortalSessionCookie(res, token);
+        await flushPortalPersistence();
         res.json({ token, sessionId, user: userRecord });
         return;
       }
@@ -870,6 +883,7 @@ async function startServer() {
     account.lastLoginAt = nowIso;
     const { token, sessionId } = createPortalSession(account, req.headers['user-agent']);
     setPortalSessionCookie(res, token);
+    await flushPortalPersistence();
 
     res.json({
       token,
@@ -897,7 +911,7 @@ async function startServer() {
   });
 
   // 5. Sign out & close active portal session
-  app.post('/api/auth/logout', (req, res) => {
+  app.post('/api/auth/logout', async (req, res) => {
     const token = extractPortalSessionToken(req);
     const payload = token ? verifyToken(token) : null;
     if (payload) {
@@ -911,6 +925,7 @@ async function startServer() {
         sess.durationSec = Math.max(0, Math.round((now - start) / 1000));
       }
     }
+    await flushPortalPersistence();
     clearPortalSessionCookie(res);
     res.json({ ok: true });
   });
@@ -990,6 +1005,7 @@ async function startServer() {
       lastLoginAt: null
     };
     accountsByUsername.set(username, newAccount);
+    await flushPortalPersistence();
     res.status(201).json({ user: resolveAccountForResponse(newAccount) });
   });
 
@@ -1097,6 +1113,7 @@ async function startServer() {
     }
 
     account.updatedAt = new Date().toISOString();
+    await flushPortalPersistence();
     res.json({ user: resolveAccountForResponse(account) });
   });
 
@@ -1127,6 +1144,7 @@ async function startServer() {
 
     revokeAllUserSessions(targetUsername);
     accountsByUsername.delete(targetUsername);
+    await flushPortalPersistence();
     res.json({ ok: true });
   });
 
@@ -1152,6 +1170,7 @@ async function startServer() {
     const sessionId = sanitizeText(req.params.sessionId, 80);
     revokedSessionIds.add(sessionId);
     sessionsById.delete(sessionId);
+    await flushPortalPersistence();
     res.json({ ok: true });
   });
 
