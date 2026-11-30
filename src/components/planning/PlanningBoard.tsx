@@ -164,10 +164,6 @@ export const PlanningBoard: React.FC = () => {
   const [selectedSectionFilter, setSelectedSectionFilter] = useState<string>('all');
   const [selectedLineFilter, setSelectedLineFilter] = useState<string>('all');
   const [runStatusFilter, setRunStatusFilter] = useState<string>('all');
-  const [presentStatusFilter, setPresentStatusFilter] = useState<string>('all');
-  const [buyerFilter, setBuyerFilter] = useState<string>('all');
-  const [styleFilter, setStyleFilter] = useState<string>('all');
-  const [obFilter, setObFilter] = useState<'all' | 'available' | 'pending'>('all');
   const [cuttingStatusFilter, setCuttingStatusFilter] = useState<string>('all');
   const [sewingStatusFilter, setSewingStatusFilter] = useState<string>('all');
   const [boardViewMode, setBoardViewMode] = useState<'active' | 'completed' | 'all'>('active');
@@ -240,10 +236,6 @@ export const PlanningBoard: React.FC = () => {
     setSelectedSectionFilter('all');
     setSelectedLineFilter('all');
     setRunStatusFilter('all');
-    setPresentStatusFilter('all');
-    setBuyerFilter('all');
-    setStyleFilter('all');
-    setObFilter('all');
     setCuttingStatusFilter('all');
     setSewingStatusFilter('all');
     setBoardViewMode('active');
@@ -353,15 +345,6 @@ export const PlanningBoard: React.FC = () => {
     [lines]
   );
 
-  // Unique styles across allocated orders for Style filter dropdown
-  const availableStylesForFilter = useMemo(() => {
-    const set = new Set<string>();
-    allocatedPlans.forEach(p => {
-      if (p.style?.trim()) set.add(p.style.trim());
-    });
-    return Array.from(set).sort();
-  }, [allocatedPlans]);
-
   // Real-Time OB & Production Lifecycle Snapshots for every allocated order
   const orderSnapshotsById = useMemo(() => {
     const map = new Map<string, OrderProductionSnapshot>();
@@ -399,15 +382,10 @@ export const PlanningBoard: React.FC = () => {
     allocatedPlans.forEach(p => {
       if (hasLineScopeFilter && !filteredLineIdSet.has(p.lineId)) return;
       if (runStatusFilter !== 'all' && p.runStatus !== runStatusFilter) return;
-      if (presentStatusFilter !== 'all' && p.presentStatus !== presentStatusFilter) return;
-      if (buyerFilter !== 'all' && p.buyer !== buyerFilter) return;
-      if (styleFilter !== 'all' && p.style.trim() !== styleFilter) return;
 
       const snap = orderSnapshotsById.get(p.id);
       if (!snap) return;
 
-      if (obFilter === 'available' && !snap.ob.available) return;
-      if (obFilter === 'pending' && snap.ob.available) return;
       if (cuttingStatusFilter !== 'all' && snap.cutting.status !== cuttingStatusFilter) return;
       if (sewingStatusFilter !== 'all' && snap.sewing.status !== sewingStatusFilter) return;
 
@@ -432,10 +410,6 @@ export const PlanningBoard: React.FC = () => {
     selectedLineFilter,
     filteredLineIdSet,
     runStatusFilter,
-    presentStatusFilter,
-    buyerFilter,
-    styleFilter,
-    obFilter,
     cuttingStatusFilter,
     sewingStatusFilter,
     orderSnapshotsById,
@@ -979,55 +953,6 @@ export const PlanningBoard: React.FC = () => {
                   <option value="Running">Status: Running</option>
                   <option value="Not started">Status: Not started</option>
                   <option value="Finished">Status: Finished</option>
-                </select>
-
-                <select
-                  value={presentStatusFilter}
-                  onChange={e => setPresentStatusFilter(e.target.value)}
-                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
-                >
-                  <option value="all">Present: all</option>
-                  <option value="Fabric">Fabric</option>
-                  <option value="Cutting">Cutting</option>
-                  <option value="Printing">Printing</option>
-                  <option value="Embroidery">Embroidery</option>
-                  <option value="Sewing">Sewing</option>
-                  <option value="Finishing">Finishing</option>
-                  <option value="Packed">Packed</option>
-                  <option value="Shipout">Shipout</option>
-                  <option value="Shipped">Shipped</option>
-                </select>
-
-                <select
-                  value={buyerFilter}
-                  onChange={e => setBuyerFilter(e.target.value)}
-                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
-                >
-                  <option value="all">Buyer: all</option>
-                  {buyers.map(b => (
-                    <option key={b.id} value={b.name}>Buyer: {b.code}</option>
-                  ))}
-                </select>
-
-                <select
-                  value={styleFilter}
-                  onChange={e => setStyleFilter(e.target.value)}
-                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
-                >
-                  <option value="all">Style: all</option>
-                  {availableStylesForFilter.map(st => (
-                    <option key={st} value={st}>Style: {st}</option>
-                  ))}
-                </select>
-
-                <select
-                  value={obFilter}
-                  onChange={e => setObFilter(e.target.value as 'all' | 'available' | 'pending')}
-                  className="px-2 py-1 rounded-lg bg-[var(--color-surface-2)] border border-emerald-500/40 text-[var(--color-text)] text-[11px] font-medium shrink-0 cursor-pointer"
-                >
-                  <option value="all">OB: all</option>
-                  <option value="available">OB: Available</option>
-                  <option value="pending">OB: Pending</option>
                 </select>
 
                 <select
