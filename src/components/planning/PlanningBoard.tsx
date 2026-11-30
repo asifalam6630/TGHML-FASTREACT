@@ -34,7 +34,6 @@ import { SplitModal } from './SplitModal';
 import { ProposalModal } from './ProposalModal';
 import { KpiDrillDownModal } from './KpiDrillDownModal';
 import { ProcessTimelineModal } from './ProcessTimelineModal';
-import { ProductionTrackingPanel } from './ProductionTrackingPanel';
 import {
   OrderProductionSnapshot,
   computeOrderProductionSnapshot
@@ -121,9 +120,7 @@ export const PlanningBoard: React.FC = () => {
     styles,
     operationBulletins,
     productionCompletionCriteria,
-    updateProductionCompletionCriteria,
     openOperationBulletinForStyle,
-    recordStageProduction,
     conflicts,
     exceptions,
     dailyPlansByCard,
@@ -141,7 +138,6 @@ export const PlanningBoard: React.FC = () => {
   } = useApp();
 
   const isAdmin = accessRole === 'Admin';
-  const canRecordProduction = accessRole === 'Admin' || accessRole === 'Data Recorder';
 
   // Time Scales & Zoom (default 92px to match design)
   const [timeScale, setTimeScale] = useState<TimeScale>('weekly');
@@ -1770,31 +1766,6 @@ export const PlanningBoard: React.FC = () => {
           </div>
         </div>
       )}
-
-      {/* 2B. Integrated Operation Bulletin & Real-Time Production Status Monitor + Completed History */}
-      <ProductionTrackingPanel
-        activeSnapshots={activeOrderSnapshots}
-        completedSnapshots={completedOrderSnapshots}
-        allScopeSnapshots={scopedSnapshots}
-        boardViewMode={boardViewMode}
-        onChangeBoardViewMode={setBoardViewMode}
-        completionCriteria={productionCompletionCriteria}
-        onUpdateCompletionCriteria={updateProductionCompletionCriteria}
-        canRecordProduction={canRecordProduction}
-        canConfigureCriteria={isAdmin}
-        todayStr={todayStr}
-        onOpenBulletin={snap =>
-          openOperationBulletinForStyle(snap.card.style, {
-            bulletinId: snap.ob.bulletinId,
-            styleId: snap.styleId,
-            buyer: snap.card.buyer,
-            orderQty: snap.card.orderQty,
-            productType: snap.card.item || snap.card.category
-          })
-        }
-        onOpenFrpTimeline={card => setTimelineCard(card)}
-        onRecordStageProduction={recordStageProduction}
-      />
 
       {/* 3. Lower Dashboard Section */}
       <div className="flex flex-col gap-3 pt-1 pb-6">

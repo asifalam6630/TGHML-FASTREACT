@@ -10,6 +10,7 @@ export type ThemeMode = 'light' | 'dark' | 'navy' | 'emerald' | 'charcoal' | 'am
 export type ModuleTab =
   | 'planning'
   | 'engine'
+  | 'production_tracking'
   | 'ie_cad'
   | 'orders'
   | 'import'

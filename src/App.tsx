@@ -14,6 +14,7 @@ import { ReportsExportWorkspace } from './components/reports/ReportsExportWorksp
 import { AuditTrailWorkspace } from './components/audit/AuditTrailWorkspace';
 import { UserControlWorkspace } from './components/user-control/UserControlWorkspace';
 import { ProductionPlanningEngineWorkspace } from './components/engine/ProductionPlanningEngineWorkspace';
+import { ProductionTrackingWorkspace } from './components/planning/ProductionTrackingWorkspace';
 import { IECadWorkspace } from './components/ie-cad/IECadWorkspace';
 
 const MainContent: React.FC = () => {
@@ -24,6 +25,7 @@ const MainContent: React.FC = () => {
     <main className="w-full flex-1 overflow-x-hidden">
       {activeTab === 'planning' && <PlanningBoard />}
       {activeTab === 'engine' && <ProductionPlanningEngineWorkspace />}
+      {activeTab === 'production_tracking' && <ProductionTrackingWorkspace />}
       {activeTab === 'ie_cad' && <IECadWorkspace />}
       {activeTab === 'orders' && <OrderDatabase />}
       {activeTab === 'import' && <ExcelImportWorkspace />}

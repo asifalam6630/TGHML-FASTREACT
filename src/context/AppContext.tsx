@@ -363,6 +363,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const validTabs: ModuleTab[] = [
       'planning',
       'engine',
+      'production_tracking',
       'ie_cad',
       'orders',
       'import',
