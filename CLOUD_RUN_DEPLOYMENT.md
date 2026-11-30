@@ -10,6 +10,12 @@ Prerequisites:
 - The Firebase project configured in `firebase-applet-config.json`.
 - A Cloud Run runtime service account with the **Cloud Datastore User** role (`roles/datastore.user`) on that Firebase project. The service uses Application Default Credentials; do not upload a service-account JSON key.
 
+Enable the required Google Cloud APIs (and confirm billing is active):
+
+```bash
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com --project=steadfast-quarter-xcxst
+```
+
 Create a 32-byte signing secret and store it in Secret Manager:
 
 ```bash
