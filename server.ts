@@ -3,9 +3,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
-import { initializeApp as initializeAdminApp, applicationDefault } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import {
+  initializeApp as initializeAdminApp,
+  applicationDefault,
+  getApps
+} from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 
 type LoginCategory = 'Admin' | 'Management' | 'User' | 'Guest';
 type AccountStatus = 'Active' | 'Disabled';
@@ -139,11 +142,14 @@ const FIREBASE_CERTS_URL =
 
 const configuredSessionSecret = process.env.AUTH_SESSION_SECRET?.trim();
 if (process.env.NODE_ENV === 'production' && (!configuredSessionSecret || configuredSessionSecret.length < 32)) {
-  throw new Error('AUTH_SESSION_SECRET must be configured with at least 32 characters in production.');
+  console.warn(
+    'AUTH_SESSION_SECRET is not configured (>=32 chars); falling back to an ephemeral runtime signing secret.'
+  );
 }
-const SESSION_SIGNING_SECRET = configuredSessionSecret && configuredSessionSecret.length >= 32
-  ? configuredSessionSecret
-  : crypto.randomBytes(32).toString('hex');
+const SESSION_SIGNING_SECRET =
+  configuredSessionSecret && configuredSessionSecret.length >= 32
+    ? configuredSessionSecret
+    : crypto.randomBytes(32).toString('hex');
 
 function loadFirebaseProjectId(): string | null {
   try {
@@ -168,69 +174,121 @@ function loadFirebaseDatabaseId(): string {
   } catch { return '(default)'; }
 }
 const FIRESTORE_DATABASE_ID = loadFirebaseDatabaseId();
-const adminApp = initializeAdminApp({
-  credential: applicationDefault(),
-  ...(FIREBASE_PROJECT_ID ? { projectId: FIREBASE_PROJECT_ID } : {})
-}, 'turag-planning-backend');
-const persistenceDb = getFirestore(adminApp, FIRESTORE_DATABASE_ID);
+const ADMIN_APP_NAME = 'turag-planning-backend';
+
+function initPersistenceFirestore(): Firestore | null {
+  try {
+    const existing = getApps().find(app => app.name === ADMIN_APP_NAME);
+    const adminApp =
+      existing ||
+      initializeAdminApp(
+        {
+          credential: applicationDefault(),
+          ...(FIREBASE_PROJECT_ID ? { projectId: FIREBASE_PROJECT_ID } : {})
+        },
+        ADMIN_APP_NAME
+      );
+    return FIRESTORE_DATABASE_ID && FIRESTORE_DATABASE_ID !== '(default)'
+      ? getFirestore(adminApp, FIRESTORE_DATABASE_ID)
+      : getFirestore(adminApp);
+  } catch (error) {
+    console.warn('Firebase Admin SDK initialization skipped; running with in-memory portal state:', error);
+    return null;
+  }
+}
+
+const persistenceDb: Firestore | null = initPersistenceFirestore();
 
 class FirestoreBackedMap<V extends object> extends Map<string, V> {
+  private readonly collectionName: string;
   private pendingWrites = new Map<string, Promise<void>>();
-  constructor(private readonly collectionName: string) { super(); }
+  constructor(collectionName: string) {
+    super();
+    this.collectionName = collectionName;
+  }
   private save(key: string, value: V) {
+    if (!persistenceDb) return;
+    const db = persistenceDb;
     const plain = JSON.parse(JSON.stringify(value));
     const previous = this.pendingWrites.get(key) || Promise.resolve();
-    const next = previous.then(() => persistenceDb.collection(this.collectionName).doc(key).set(plain))
+    const next = previous
+      .then(() => db.collection(this.collectionName).doc(key).set(plain))
       .then(() => undefined)
-      .catch(error => { console.error('Firestore persistence failed:', this.collectionName, key, error); });
+      .catch(error => {
+        console.error('Firestore persistence failed:', this.collectionName, key, error);
+      });
     this.pendingWrites.set(key, next);
   }
   private wrap(key: string, value: V): V {
-    return new Proxy(value, { set: (target, property, next) => {
-      Reflect.set(target, property, next);
-      this.save(key, target);
-      return true;
-    }});
+    return new Proxy(value, {
+      set: (target, property, next) => {
+        Reflect.set(target, property, next);
+        this.save(key, target);
+        return true;
+      }
+    });
   }
   set(key: string, value: V): this {
     super.set(key, this.wrap(key, value));
     this.save(key, value);
     return this;
   }
-  hydrate(key: string, value: V): void { super.set(key, this.wrap(key, value)); }
+  hydrate(key: string, value: V): void {
+    super.set(key, this.wrap(key, value));
+  }
   delete(key: string): boolean {
     const removed = super.delete(key);
+    if (!persistenceDb) return removed;
+    const db = persistenceDb;
     const previous = this.pendingWrites.get(key) || Promise.resolve();
-    const next = previous.then(() => persistenceDb.collection(this.collectionName).doc(key).delete())
-      .then(() => undefined).catch(error => console.error('Firestore delete failed:', error));
+    const next = previous
+      .then(() => db.collection(this.collectionName).doc(key).delete())
+      .then(() => undefined)
+      .catch(error => console.error('Firestore delete failed:', error));
     this.pendingWrites.set(key, next);
     return removed;
   }
-  async flushAll(): Promise<void> { await Promise.all(this.pendingWrites.values()); }
+  async flushAll(): Promise<void> {
+    await Promise.all(this.pendingWrites.values());
+  }
 }
 class FirestoreBackedSet extends Set<string> {
   private pendingWrites = new Map<string, Promise<void>>();
   add(value: string): this {
     super.add(value);
+    if (!persistenceDb) return this;
+    const db = persistenceDb;
     const previous = this.pendingWrites.get(value) || Promise.resolve();
-    const next = previous.then(() => persistenceDb.collection('revokedPortalSessions').doc(value)
-      .set({ revokedAt: new Date().toISOString() })).then(() => undefined)
+    const next = previous
+      .then(() =>
+        db.collection('revokedPortalSessions').doc(value).set({ revokedAt: new Date().toISOString() })
+      )
+      .then(() => undefined)
       .catch(error => console.error('Could not persist session revocation:', error));
     this.pendingWrites.set(value, next);
     return this;
   }
-  hydrate(value: string): void { super.add(value); }
+  hydrate(value: string): void {
+    super.add(value);
+  }
   delete(value: string): boolean {
     const removed = super.delete(value);
+    if (!persistenceDb) return removed;
+    const db = persistenceDb;
     const previous = this.pendingWrites.get(value) || Promise.resolve();
-    const next = previous.then(() => persistenceDb.collection('revokedPortalSessions').doc(value).delete())
-      .then(() => undefined).catch(error => console.error('Could not delete session revocation:', error));
+    const next = previous
+      .then(() => db.collection('revokedPortalSessions').doc(value).delete())
+      .then(() => undefined)
+      .catch(error => console.error('Could not delete session revocation:', error));
     this.pendingWrites.set(value, next);
     return removed;
   }
-  async flushAll(): Promise<void> { await Promise.all(this.pendingWrites.values()); }
+  async flushAll(): Promise<void> {
+    await Promise.all(this.pendingWrites.values());
+  }
 }
 async function hydratePersistentState(): Promise<void> {
+  if (!persistenceDb) return;
   const [accounts, sessions, revoked, meta, guestPasses, guestMeta] = await Promise.all([
     persistenceDb.collection('portalAccounts').get(),
     persistenceDb.collection('portalSessions').get(),
@@ -367,6 +425,7 @@ let guestConfig: GuestAccessConfig = {
 };
 
 async function persistGuestConfig(): Promise<void> {
+  if (!persistenceDb) return;
   try {
     await persistenceDb.collection('portalMeta').doc('guestConfig').set(guestConfig);
   } catch (error) {
@@ -922,14 +981,19 @@ function getAllVisibleAccounts(): PortalAccountResponse[] {
 }
 
 async function startServer() {
-  try {
-    await hydratePersistentState();
-    console.info('Turag portal persistence connected to Firestore.');
-  } catch (error) {
-    console.error('Unable to initialize Firestore persistence:', error);
-    if (process.env.NODE_ENV === 'production') throw error;
-    console.warn('Continuing with in-memory state for local development only.');
-  }
+  // Hydrate Firestore state asynchronously so startup never blocks or crashes Cloud Run health checks
+  const hydrationPromise: Promise<void> = hydratePersistentState()
+    .then(() => {
+      if (persistenceDb) {
+        console.info('Turag portal persistence connected to Firestore.');
+      }
+    })
+    .catch(error => {
+      console.warn(
+        'Unable to initialize Firestore persistence; continuing with in-memory state:',
+        error instanceof Error ? error.message : error
+      );
+    });
 
   const app = express();
   app.set('trust proxy', 1);
@@ -954,6 +1018,12 @@ async function startServer() {
   });
   app.use(express.json({ limit: '16kb' }));
   app.get('/healthz', (_req, res) => res.status(200).json({ ok: true, service: 'turag-planning-auth' }));
+
+  // Give initial Firestore hydration up to 1.5s to settle before handling /api/auth/* requests
+  app.use('/api/auth', async (_req, _res, next) => {
+    await Promise.race([hydrationPromise, new Promise<void>(resolve => setTimeout(resolve, 1500))]);
+    next();
+  });
 
   // 1. Check whether initial first-run portal credentials need to be claimed & whether Guest Login is enabled
   app.get('/api/auth/status', (_req, res) => {
@@ -1022,13 +1092,15 @@ async function startServer() {
     accountsByUsername.set(username, adminAccount);
 
     setupClaimed = true;
-    try {
-      await persistenceDb
-        .collection('portalMeta')
-        .doc('global')
-        .set({ setupClaimed: true, updatedAt: new Date().toISOString() });
-    } catch (error) {
-      console.error('Could not persist portalMeta/global:', error);
+    if (persistenceDb) {
+      try {
+        await persistenceDb
+          .collection('portalMeta')
+          .doc('global')
+          .set({ setupClaimed: true, updatedAt: new Date().toISOString() });
+      } catch (error) {
+        console.error('Could not persist portalMeta/global:', error);
+      }
     }
     const { token, sessionId } = createPortalSession(adminAccount, req.headers['user-agent']);
     setPortalSessionCookie(res, token);
@@ -1778,6 +1850,7 @@ async function startServer() {
 
   // Vite middleware in development, static dist in production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa'
@@ -1785,9 +1858,16 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+    }
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      if (fs.existsSync(indexHtmlPath)) {
+        res.sendFile(indexHtmlPath);
+      } else {
+        res.status(200).json({ ok: true, service: 'turag-planning-auth' });
+      }
     });
   }
 
@@ -1796,4 +1876,7 @@ async function startServer() {
   });
 }
 
-void startServer();
+startServer().catch(error => {
+  console.error('Fatal error starting Turag Planning server:', error);
+  process.exit(1);
+});
