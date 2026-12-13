@@ -151,14 +151,9 @@ export const ProposalModal: React.FC<ProposalModalProps> = ({
             <div className="p-2 bg-amber-500 text-slate-950 font-bold rounded-lg shadow-sm">
               <Zap className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-base font-bold flex items-center gap-2">
-                <span>Finite Capacity Auto-Resolve Proposal</span>
-              </h3>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Automated line reallocation algorithm proposal summary
-              </p>
-            </div>
+            <h3 className="text-base font-bold flex items-center gap-2">
+              <span>Finite Capacity Auto-Resolve Proposal</span>
+            </h3>
           </div>
           <button
             onClick={onClose}

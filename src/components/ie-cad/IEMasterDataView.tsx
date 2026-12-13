@@ -860,9 +860,6 @@ export const IEMasterDataView: React.FC<IEMasterDataViewProps> = ({
         <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] p-5 max-w-2xl space-y-5">
           <div>
             <h3 className="text-sm font-bold text-[var(--color-text)]">IE &amp; CAD Calculation Settings</h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Changes immediately update Operation Bulletin and Thread Consumption calculations across all drafts.
-            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">

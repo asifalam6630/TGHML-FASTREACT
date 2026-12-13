@@ -29,7 +29,6 @@ export const LoginPage: React.FC = () => {
     signInWithCredentials,
     signInAsGuest,
     setupPortalCredentials,
-    signInWithGoogle,
     confirmManagementFallback,
     signOutUser,
     isSigningIn,
@@ -211,7 +210,7 @@ export const LoginPage: React.FC = () => {
             <span>Checking portal status...</span>
           </div>
         ) : !portalApiAvailable ? (
-          /* Static Host (e.g. GitHub Pages without Cloud Run API): Direct Google Sign-In */
+          /* Static Host (without Cloud Run API): Direct Guest Access */
           <div className="space-y-4">
             {authError && (
               <div
@@ -226,42 +225,22 @@ export const LoginPage: React.FC = () => {
             <button
               type="button"
               disabled={isSigningIn}
-              onClick={() => void signInWithGoogle()}
-              className="w-full flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-[#009080] hover:bg-[#007a6c] disabled:opacity-60 text-white text-[15px] font-semibold transition-colors cursor-pointer shadow-sm whitespace-nowrap"
+              onClick={() => void signInAsGuest('Guest User')}
+              className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#009080] hover:bg-[#007a6c] disabled:opacity-60 text-white text-[15px] font-semibold transition-colors cursor-pointer shadow-sm whitespace-nowrap"
             >
               {isSigningIn ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>Signing In…</span>
+                  <span>Entering Guest View…</span>
                 </>
               ) : (
                 <>
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="currentColor"
-                      d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.47-1.69 4.31-5.27 4.31-3.17 0-5.76-2.62-5.76-5.86s2.59-5.86 5.76-5.86c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.14 14.69 3.2 12.17 3.2 7.22 3.2 3.2 7.22 3.2 12.17s4.02 8.97 8.97 8.97c5.18 0 8.61-3.64 8.61-8.77 0-.59-.06-1.04-.14-1.27z"
-                    />
-                  </svg>
-                  <span>Continue with Google</span>
+                  <Ticket className="w-4 h-4 shrink-0" />
+                  <span>Continue as Guest (Direct Access)</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </>
               )}
             </button>
-
-            <button
-              type="button"
-              disabled={isSigningIn}
-              onClick={() => void signInAsGuest('Guest User')}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100/80 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Ticket className="w-4 h-4 shrink-0" />
-              <span>Continue as Guest (Direct Access)</span>
-              <ArrowRight className="w-4 h-4 shrink-0" />
-            </button>
-
-            <p className="text-[11.5px] text-center text-slate-500 dark:text-slate-400 leading-relaxed">
-              Sign in with Google, or enter directly in Guest Mode with full planning access. Configure <code className="font-mono text-slate-700 dark:text-slate-300">VITE_API_BASE_URL</code> for staff username &amp; password sign-in.
-            </p>
           </div>
         ) : portalSetupRequired ? (
           /* Clean Single-Credential First-Run Setup Form */
@@ -579,46 +558,29 @@ export const LoginPage: React.FC = () => {
           </form>
         )}
 
-        {/* Secondary Sign-In Options: Direct Guest Mode + Google Sign-In */}
-        {!pendingRoleNotice && portalApiAvailable && !guestMode && (
-          <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-slate-700/80 space-y-2.5">
-            {guestAccessStatus.enabled && (
-              <button
-                type="button"
-                disabled={isSigningIn}
-                onClick={() => {
-                  clearAuthError();
-                  if (guestAccessStatus.requirePassCode) {
-                    setGuestMode(true);
-                  } else {
-                    void signInAsGuest('Guest User');
-                  }
-                }}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100/80 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Ticket className="w-4 h-4 shrink-0" />
-                <span>
-                  {guestAccessStatus.requirePassCode
-                    ? 'Guest Login (Admin Pass Code)'
-                    : 'Continue as Guest (Direct Access)'}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-              </button>
-            )}
-
+        {/* Secondary Sign-In Option: Direct Guest Mode */}
+        {!pendingRoleNotice && portalApiAvailable && !guestMode && guestAccessStatus.enabled && (
+          <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-slate-700/80">
             <button
               type="button"
               disabled={isSigningIn}
-              onClick={() => void signInWithGoogle()}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              onClick={() => {
+                clearAuthError();
+                if (guestAccessStatus.requirePassCode) {
+                  setGuestMode(true);
+                } else {
+                  void signInAsGuest('Guest User');
+                }
+              }}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100/80 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="currentColor"
-                  d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.47-1.69 4.31-5.27 4.31-3.17 0-5.76-2.62-5.76-5.86s2.59-5.86 5.76-5.86c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.14 14.69 3.2 12.17 3.2 7.22 3.2 3.2 7.22 3.2 12.17s4.02 8.97 8.97 8.97c5.18 0 8.61-3.64 8.61-8.77 0-.59-.06-1.04-.14-1.27z"
-                />
-              </svg>
-              <span>Continue with Google</span>
+              <Ticket className="w-4 h-4 shrink-0" />
+              <span>
+                {guestAccessStatus.requirePassCode
+                  ? 'Guest Login (Admin Pass Code)'
+                  : 'Continue as Guest (Direct Access)'}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </button>
           </div>
         )}

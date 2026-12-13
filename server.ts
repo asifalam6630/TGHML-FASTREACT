@@ -62,6 +62,7 @@ interface PortalAccount {
   unitScope: string;
   category: LoginCategory;
   status: AccountStatus;
+  allowedMenus?: string[];
   salt: string;
   passwordHash: string;
   passwordUpdatedAt: string;
@@ -83,6 +84,7 @@ interface PortalAccountResponse {
   unitScope: string;
   category: LoginCategory;
   status: AccountStatus;
+  allowedMenus?: string[];
   passwordSet: boolean;
   passwordUpdatedAt: string | null;
   source: 'env' | 'setup' | 'admin_created';
@@ -427,6 +429,54 @@ function parseAccountStatus(value: unknown): AccountStatus | null {
   return null;
 }
 
+const ALLOWED_MENU_KEYS = new Set<string>([
+  'planning',
+  'reports',
+  'engine',
+  'production_tracking',
+  'ie_cad',
+  'operator_skill_matrix',
+  'orders',
+  'import',
+  'master',
+  'audit',
+  'user_control'
+]);
+
+function parseAllowedMenus(
+  value: unknown,
+  category: LoginCategory
+): { provided: boolean; resetToDefault: boolean; menus?: string[]; error?: string } {
+  if (value === undefined) {
+    return { provided: false, resetToDefault: false };
+  }
+  if (value === null) {
+    return { provided: true, resetToDefault: true };
+  }
+  if (!Array.isArray(value)) {
+    return { provided: true, resetToDefault: false, error: 'allowedMenus must be an array of menu IDs or null.' };
+  }
+  if (value.length > 15) {
+    return { provided: true, resetToDefault: false, error: 'Too many menu entries provided.' };
+  }
+  const deduped: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !ALLOWED_MENU_KEYS.has(item)) {
+      return { provided: true, resetToDefault: false, error: 'Invalid menu key in allowedMenus.' };
+    }
+    if (item === 'user_control' && category !== 'Admin') {
+      continue;
+    }
+    if (!deduped.includes(item)) {
+      deduped.push(item);
+    }
+  }
+  if (category === 'Admin' && !deduped.includes('user_control')) {
+    deduped.push('user_control');
+  }
+  return { provided: true, resetToDefault: false, menus: deduped };
+}
+
 function defaultDepartmentForCategory(category: LoginCategory): string {
   if (category === 'Admin') return 'IE & Planning';
   if (category === 'Management') return 'Factory Management';
@@ -717,6 +767,7 @@ function resolveAccountForResponse(account: PortalAccount): PortalAccountRespons
     unitScope: account.unitScope,
     category: account.category,
     status: account.status,
+    ...(Array.isArray(account.allowedMenus) ? { allowedMenus: account.allowedMenus } : {}),
     passwordSet: true,
     passwordUpdatedAt: account.passwordUpdatedAt,
     source: account.source,
@@ -1204,6 +1255,12 @@ async function startServer() {
       return;
     }
 
+    const parsedMenus = parseAllowedMenus(body?.allowedMenus, category);
+    if (parsedMenus.error) {
+      res.status(400).json({ error: parsedMenus.error });
+      return;
+    }
+
     const nowIso = new Date().toISOString();
     const hashed = hashPassword(password);
     const newAccount: PortalAccount = {
@@ -1218,6 +1275,9 @@ async function startServer() {
       unitScope,
       category,
       status,
+      ...(parsedMenus.provided && !parsedMenus.resetToDefault && parsedMenus.menus
+        ? { allowedMenus: parsedMenus.menus }
+        : {}),
       salt: hashed.salt,
       passwordHash: hashed.hash,
       passwordUpdatedAt: nowIso,
@@ -1268,6 +1328,22 @@ async function startServer() {
         return;
       }
       account.category = nextCategory;
+      if (nextCategory !== 'Admin' && Array.isArray(account.allowedMenus)) {
+        account.allowedMenus = account.allowedMenus.filter(m => m !== 'user_control');
+      }
+    }
+
+    if (body?.allowedMenus !== undefined) {
+      const parsedMenus = parseAllowedMenus(body.allowedMenus, account.category);
+      if (parsedMenus.error) {
+        res.status(400).json({ error: parsedMenus.error });
+        return;
+      }
+      if (parsedMenus.resetToDefault) {
+        delete account.allowedMenus;
+      } else if (parsedMenus.menus) {
+        account.allowedMenus = parsedMenus.menus;
+      }
     }
 
     if (body?.status !== undefined) {

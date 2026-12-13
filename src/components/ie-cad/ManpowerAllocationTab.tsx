@@ -92,12 +92,7 @@ export const ManpowerAllocationTab: React.FC<ManpowerAllocationTabProps> = ({
       {/* Manpower Allocation Table */}
       <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] overflow-hidden">
         <div className="px-4 py-3 border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-bold text-[var(--color-text)]">Manpower Allocation (OP Allocation)</h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Assign operator names, machine numbers, and inline quality confirmation for each OB operation
-            </p>
-          </div>
+          <h3 className="text-sm font-bold text-[var(--color-text)]">Manpower Allocation (OP Allocation)</h3>
         </div>
 
         <div className="overflow-x-auto">

@@ -311,9 +311,6 @@ export const LineDayWiseLoadPanel: React.FC<LineDayWiseLoadPanelProps> = ({
                 {freeCount}/{activeLines.length} Free in Window
               </span>
             </div>
-            <p className="text-[10px] text-[var(--color-text-muted)]">
-              Click any line row to set it immediately, or click a <strong className="text-emerald-600 dark:text-emerald-400">Free</strong> date cell to set both the exact line and start date.
-            </p>
           </div>
         </div>
 

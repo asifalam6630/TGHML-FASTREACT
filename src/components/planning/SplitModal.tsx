@@ -64,9 +64,6 @@ export const SplitModal: React.FC<SplitModalProps> = ({ isOpen, onClose, card, l
               <h3 className="text-base font-bold text-[var(--color-text)]">
                 Split Order Quantity — {card.poNumber}
               </h3>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Divide total PO volume ({card.orderQty.toLocaleString()} pcs) across multiple lines or time slots
-              </p>
             </div>
           </div>
           <button
@@ -105,9 +102,6 @@ export const SplitModal: React.FC<SplitModalProps> = ({ isOpen, onClose, card, l
             <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-700 dark:text-amber-300">
               <p className="font-semibold text-xs mb-1">
                 Order Card is currently part of split group ({card.splitInfo?.parentPoNumber}).
-              </p>
-              <p className="text-xs opacity-90">
-                You can revert this split to merge Portion A and Portion B back into a single main order card.
               </p>
               <button
                 type="button"

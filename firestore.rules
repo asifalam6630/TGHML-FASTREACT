@@ -54,6 +54,24 @@ service cloud.firestore {
       return val is string && (val == 'Active' || val == 'Disabled');
     }
 
+    function isValidAllowedMenus(val) {
+      return val is list &&
+        val.size() <= 15 &&
+        val.hasOnly([
+          'planning',
+          'reports',
+          'engine',
+          'production_tracking',
+          'ie_cad',
+          'operator_skill_matrix',
+          'orders',
+          'import',
+          'master',
+          'audit',
+          'user_control'
+        ]);
+    }
+
     // 3. Entity Validation Blueprints (Anti-Update-Gap)
     function isValidUserProfile(data) {
       return data.keys().hasAll([
@@ -78,6 +96,7 @@ service cloud.firestore {
         'designation',
         'unitScope',
         'status',
+        'allowedMenus',
         'createdAt',
         'updatedAt',
         'lastLoginAt'
@@ -93,6 +112,7 @@ service cloud.firestore {
       (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
       (!('unitScope' in data) || (data.unitScope is string && data.unitScope.size() <= 80)) &&
       (!('status' in data) || isValidAccountStatus(data.status)) &&
+      (!('allowedMenus' in data) || isValidAllowedMenus(data.allowedMenus)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp &&
       data.lastLoginAt is timestamp;
@@ -149,7 +169,7 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
-    // 4. Users Collection (PII Isolated, Zero Self-Escalation)
+    // 4. Users Collection (PII Isolated, Zero Self-Escalation, Admin-Only UAC Menu Control)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isVerifiedUser() && (
@@ -168,6 +188,7 @@ service cloud.firestore {
             isOwner(userId) &&
             incoming().email == request.auth.token.email &&
             (!('status' in incoming()) || incoming().status == 'Active') &&
+            !('allowedMenus' in incoming()) &&
             (
               incoming().category == 'Management' ||
               incoming().category == 'User' ||
@@ -184,7 +205,7 @@ service cloud.firestore {
         incoming().email == existing().email &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Tier 1: Admin can update category, status, department, and UCP user info
+          // Tier 1: Admin can update category, status, department, UAC allowedMenus, and user info
           (
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -197,11 +218,12 @@ service cloud.firestore {
               'designation',
               'unitScope',
               'status',
+              'allowedMenus',
               'updatedAt',
               'lastLoginAt'
             ])
           ) ||
-          // Tier 2: Owner can only update their own non-privilege profile fields
+          // Tier 2: Owner can only update their own non-privilege profile fields (never allowedMenus or category)
           (
             isOwner(userId) &&
             incoming().category == existing().category &&

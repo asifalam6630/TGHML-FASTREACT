@@ -32,9 +32,6 @@ export const AuditTrailWorkspace: React.FC = () => {
             <History className="w-5 h-5 text-amber-500" />
             <span>Real-Time System Audit Trail & Security Log</span>
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Immutable log tracking user role changes, schedule reallocations, split orders, and master updates
-          </p>
         </div>
 
         <button

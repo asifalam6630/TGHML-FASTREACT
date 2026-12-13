@@ -664,9 +664,6 @@ export const FactoryFacilitiesWorkspace: React.FC<FactoryFacilitiesWorkspaceProp
                 <h3 className="text-[15px] font-bold text-[var(--color-text)]">
                   {editingLineId ? 'Edit Production Line' : 'Add Production Line'}
                 </h3>
-                <p className="text-[12px] text-[var(--color-text-muted)] mt-0.5">
-                  Configure Factory → Unit hierarchy, single or merged line identity, manpower (operators + helpers), and capabilities
-                </p>
               </div>
               <button
                 type="button"

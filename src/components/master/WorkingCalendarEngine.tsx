@@ -769,9 +769,6 @@ export const WorkingCalendarEngine: React.FC = () => {
                 <h4 className="text-[14px] font-bold text-[var(--color-text)]">
                   Manual Roster Override &middot; <span className="font-mono text-sky-500">{editingDateStr}</span>
                 </h4>
-                <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                  Override default shift parameters or mark this date as a factory holiday
-                </p>
               </div>
               <button
                 type="button"

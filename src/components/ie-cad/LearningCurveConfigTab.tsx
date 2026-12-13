@@ -84,14 +84,9 @@ export const LearningCurveConfigTab: React.FC<LearningCurveConfigTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Sliders className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <div>
-              <h3 className="text-sm font-bold text-[var(--color-text)]">
-                Learning Curve Engine Configuration
-              </h3>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Baseline model: E(d) = E0 + (Et − E0) × MIN((d − 1) / (D − 1), 1) with D = 1 guard and historical calibration
-              </p>
-            </div>
+            <h3 className="text-sm font-bold text-[var(--color-text)]">
+              Learning Curve Engine Configuration
+            </h3>
           </div>
 
           <div className="flex items-center gap-2 text-xs">
@@ -245,9 +240,6 @@ export const LearningCurveConfigTab: React.FC<LearningCurveConfigTabProps> = ({
           <h3 className="text-sm font-bold text-[var(--color-text)]">
             Operation Complexity Learning Profiles
           </h3>
-          <p className="text-xs text-[var(--color-text-muted)]">
-            Configure E0, Et, and Learning Duration (D) for Basic, Semi-Critical, Moderate, and Complex operations
-          </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
@@ -350,9 +342,6 @@ export const LearningCurveConfigTab: React.FC<LearningCurveConfigTabProps> = ({
           <h3 className="text-sm font-bold text-[var(--color-text)]">
             Operator-Wise Skill Adjustment Rules
           </h3>
-          <p className="text-xs text-[var(--color-text-muted)]">
-            Defines how operator skill gap (Operator Level − Required Skill Level) adjusts expected learning duration, initial efficiency, and training/reassignment alerts
-          </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
@@ -430,14 +419,9 @@ export const LearningCurveConfigTab: React.FC<LearningCurveConfigTabProps> = ({
       <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] p-4 space-y-3">
         <div className="flex items-center gap-2">
           <Calculator className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <div>
-            <h3 className="text-sm font-bold text-[var(--color-text)]">
-              Formula Verification &amp; Daily Output Simulator
-            </h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Daily Output = (Manpower × Working Minutes × Planned Efficiency) / Style SMV · Default inputs verify 40 × 480 × 40% / 12 = 640 pcs on Day 1
-            </p>
-          </div>
+          <h3 className="text-sm font-bold text-[var(--color-text)]">
+            Formula Verification &amp; Daily Output Simulator
+          </h3>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">

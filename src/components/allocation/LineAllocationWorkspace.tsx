@@ -379,15 +379,10 @@ export const LineAllocationWorkspace: React.FC = () => {
     <div className="w-full flex flex-col gap-4 px-4 py-4 bg-[var(--color-bg)] text-[var(--color-text)] min-h-[calc(100vh-92px)]">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--color-border)]">
-        <div>
-          <h2 className="text-base font-bold flex items-center gap-2 tracking-tight">
-            <Workflow className="w-5 h-5 text-sky-500" />
-            <span>Line Allocation &amp; Priority Sequencing</span>
-          </h2>
-          <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-            Load orders onto sewing lines in priority order, inspect live Day Target, and open the 8-row FRP Process Timeline
-          </p>
-        </div>
+        <h2 className="text-base font-bold flex items-center gap-2 tracking-tight">
+          <Workflow className="w-5 h-5 text-sky-500" />
+          <span>Line Allocation &amp; Priority Sequencing</span>
+        </h2>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
@@ -756,15 +751,10 @@ export const LineAllocationWorkspace: React.FC = () => {
           {isDrawerOpen && selectedLine && (
             <div className="bg-[var(--color-surface-2)] border-2 border-sky-500/50 rounded-xl p-5 shadow-xl space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-3">
-                <div>
-                  <h3 className="text-sm font-bold flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-sky-500" />
-                    <span>Add Order to Line {selectedLine.lineNo}</span>
-                  </h3>
-                  <p className="text-[11px] text-[var(--color-text-muted)]">
-                    Live calculation of Day Target, PSD → PED, Forward / Backward scheduling, and ETD risk check
-                  </p>
-                </div>
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-sky-500" />
+                  <span>Add Order to Line {selectedLine.lineNo}</span>
+                </h3>
                 <div className="flex items-center gap-2">
                   <PlanningModeSelector
                     compact

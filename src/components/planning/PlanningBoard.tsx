@@ -2340,12 +2340,9 @@ export const PlanningBoard: React.FC = () => {
       {moveCard && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4">
           <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl shadow-2xl p-6 w-full max-w-md text-[var(--color-text)]">
-            <h3 className="text-base font-bold mb-1">
+            <h3 className="text-base font-bold mb-4">
               Move Order Schedule — PO {moveCard.poNumber}
             </h3>
-            <p className="text-xs text-[var(--color-text-muted)] mb-4">
-              Reassign order card to another sewing line or shift start date (auto re-sequences both lines)
-            </p>
 
             <form onSubmit={handleMoveSubmit} className="space-y-4 text-xs">
               <div>

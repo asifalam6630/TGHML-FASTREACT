@@ -587,9 +587,6 @@ export const MasterDataWorkspace: React.FC<MasterDataWorkspaceProps> = ({ initia
                   Print + Embroidery (Prt+Emb) Scheduling Mode
                 </h3>
               </div>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Choose whether combined <strong className="text-[var(--color-text)]">Prt+Emb</strong> orders run Printing and Embroidery in parallel at <code className="font-mono text-sky-500">S − 2</code> (default Turag FRP) or sequentially (<code className="font-mono">Fabric S − 5, Cutting S − 4, Printing S − 3, Embroidery S − 2</code>). Changes immediately regenerate all FRP timelines.
-              </p>
             </div>
 
             <div className="inline-flex items-center p-1 rounded-xl bg-[var(--color-surface-2)] border border-[var(--color-border)] gap-1">
@@ -627,9 +624,6 @@ export const MasterDataWorkspace: React.FC<MasterDataWorkspaceProps> = ({ initia
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-text)]">
                   FRP Process Offsets Relative to Sewing Start (S) — Working Days Only
                 </h3>
-                <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                  Formula: <span className="font-mono">Qty[process][D] = Qty[sewing][shiftWorkingDays(D, -offset)]</span>. Negative = before sewing; Positive = after sewing.
-                </p>
               </div>
               {!isAdmin && (
                 <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30 font-semibold">

@@ -319,9 +319,6 @@ export const SkillGapAnalysisTab: React.FC<SkillGapAnalysisTabProps> = ({
             <h3 className="text-sm font-bold text-[var(--color-text)]">
               Skill Gap Analysis &amp; Training Needs — {bulletin.styleNo}
             </h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Compares bulletin required skill levels against assigned operators and certified plant pool to highlight shortages, ramp extensions, and Day-1 output impact.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -642,9 +639,6 @@ export const SkillGapAnalysisTab: React.FC<SkillGapAnalysisTabProps> = ({
             <h4 className="text-xs font-bold text-[var(--color-text)]">
               Active Training &amp; Skill Upgrading Plans for {bulletin.styleNo}
             </h4>
-            <p className="text-[11px] text-[var(--color-text-muted)]">
-              Operators scheduled with L5 Expert/Trainers to close skill gaps on this bulletin's operations.
-            </p>
           </div>
           <span className="font-mono tabular-nums text-xs font-bold text-blue-600 dark:text-blue-400">
             {styleTrainingRecords.length} record{styleTrainingRecords.length === 1 ? '' : 's'}

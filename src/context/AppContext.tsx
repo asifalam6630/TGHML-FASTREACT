@@ -354,17 +354,25 @@ function runResequenceAcrossPlans(
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { activeCategory, isAuthorizedAdmin, profile, firebaseUser } = useAuth();
+  const {
+    activeCategory,
+    isAuthorizedAdmin,
+    profile,
+    firebaseUser,
+    effectiveAllowedMenus,
+    hasMenuAccess
+  } = useAuth();
   const [theme, setThemeState] = useState<ThemeMode>(() => getInitialState('theme', 'system'));
   const [previewTheme, setPreviewTheme] = useState<ThemeMode | null>(null);
   const [userRole, setUserRoleState] = useState<UserRole>(() => getInitialState('role', 'Lead Planner'));
   const [accessRole, setAccessRoleState] = useState<AccessRole>('Management');
-  const [activeTab, setActiveTab] = useState<ModuleTab>(() => {
+  const [activeTab, setActiveTabState] = useState<ModuleTab>(() => {
     const validTabs: ModuleTab[] = [
       'planning',
       'engine',
       'production_tracking',
       'ie_cad',
+      'operator_skill_matrix',
       'orders',
       'import',
       'allocation',
@@ -377,6 +385,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const saved = getInitialState<string>('active_tab', 'planning');
     return validTabs.includes(saved as ModuleTab) ? (saved as ModuleTab) : 'planning';
   });
+
+  const setActiveTab = useCallback(
+    (nextTab: ModuleTab) => {
+      if (activeCategory && !hasMenuAccess(nextTab)) {
+        return;
+      }
+      setActiveTabState(nextTab);
+    },
+    [activeCategory, hasMenuAccess]
+  );
   const [selectedOrderForAllocation, setSelectedOrderForAllocation] = useState<string | null>(null);
 
   const userName = useMemo(() => {
@@ -396,10 +414,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [activeCategory]);
 
   useEffect(() => {
-    if (activeTab === 'user_control' && activeCategory && activeCategory !== 'Admin') {
-      setActiveTab('planning');
+    if (!activeCategory) return;
+    if (!hasMenuAccess(activeTab) && effectiveAllowedMenus.length > 0) {
+      setActiveTabState(effectiveAllowedMenus[0]);
     }
-  }, [activeTab, activeCategory]);
+  }, [activeTab, activeCategory, effectiveAllowedMenus, hasMenuAccess]);
 
   useEffect(() => {
     try {

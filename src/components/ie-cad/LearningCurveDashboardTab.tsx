@@ -361,9 +361,6 @@ export const LearningCurveDashboardTab: React.FC<LearningCurveDashboardTabProps>
               <TrendingUp className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <span>Line-wise Learning Curve — Planned vs Adaptive Forecast vs Actual Efficiency</span>
             </h3>
-            <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-              True line-level efficiency calculated from line output, manpower, working minutes, and total garment SMV ({lineForecast.styleSmv.toFixed(2)} min) — never averaged across operations.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-[11px]">
@@ -550,9 +547,6 @@ export const LearningCurveDashboardTab: React.FC<LearningCurveDashboardTabProps>
             <h3 className="text-sm font-bold text-[var(--color-text)]">
               Daily Production Output Forecast &amp; Actual Progress
             </h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Logging daily actual line output recalculates future forecast days automatically without altering historical records.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -859,9 +853,6 @@ export const LearningCurveDashboardTab: React.FC<LearningCurveDashboardTabProps>
             <h3 className="text-sm font-bold text-[var(--color-text)]">
               Operation-wise Learning Curves (Skill-Calibrated)
             </h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Individual operation ramp-up trajectories based on complexity profile, assigned operator skill gap, and historical efficiency. Select up to 6 operations to compare.
-            </p>
           </div>
         </div>
 
@@ -989,9 +980,6 @@ export const LearningCurveDashboardTab: React.FC<LearningCurveDashboardTabProps>
             <h3 className="text-sm font-bold text-[var(--color-text)]">
               Operator-wise Skill Certification vs Production Performance
             </h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Certified Skill Level (L1–L5) is tracked separately from actual historical and daily logged production efficiency.
-            </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">

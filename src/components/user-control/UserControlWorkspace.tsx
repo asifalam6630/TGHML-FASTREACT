@@ -18,9 +18,18 @@ import {
   AccountStatus
 } from '../../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../../firebase';
-import { AccessRole } from '../../types';
+import { AccessRole, ModuleTab } from '../../types';
 import { apiUrl, isStaticHostWithoutApi } from '../../utils/apiUrl';
 import { GuestAccessManager } from './GuestAccessManager';
+import { UserMenuAccessManager } from './UserMenuAccessManager';
+import {
+  ALL_MENU_IDS,
+  getDefaultMenusForCategory,
+  MENU_ACCESS_PRESETS,
+  MENU_CATALOG,
+  OPERATIONAL_MENU_IDS,
+  resolveEffectiveMenus
+} from '../../config/menuConfig';
 import {
   Activity,
   AlertCircle,
@@ -36,6 +45,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  ListChecks,
   Loader2,
   Lock,
   LogIn,
@@ -59,7 +69,7 @@ import {
   X
 } from 'lucide-react';
 
-type UcpTab = 'directory' | 'guest' | 'permissions' | 'sessions';
+type UcpTab = 'directory' | 'menu_access' | 'guest' | 'permissions' | 'sessions';
 type SessionCategory = 'admin' | 'management' | 'user' | 'guest';
 type CategoryFilter = 'all' | SessionCategory;
 type PanelFilter = 'all' | LoginCategory;
@@ -131,6 +141,8 @@ interface UserFormState {
   status: AccountStatus;
   password: string;
   confirmPassword: string;
+  useCustomMenus: boolean;
+  allowedMenus: ModuleTab[];
 }
 
 const DEPARTMENT_OPTIONS = [
@@ -359,10 +371,12 @@ export const UserControlWorkspace: React.FC = () => {
     getAdminAuthHeader,
     refreshPortalStatus,
     updateUserCategory,
-    updateFirestoreUserProfile
+    updateFirestoreUserProfile,
+    updateUserMenuAccess
   } = useAuth();
 
   const [activeSubTab, setActiveSubTab] = useState<UcpTab>('directory');
+  const [selectedMenuUserUid, setSelectedMenuUserUid] = useState<string | null>(null);
 
   // Merged user accounts state (Portal password accounts + Google Firestore accounts)
   const [portalUsers, setPortalUsers] = useState<AuthUserProfile[]>([]);
@@ -679,7 +693,7 @@ export const UserControlWorkspace: React.FC = () => {
           <ShieldCheck className="w-8 h-8 text-[#009080] mx-auto" />
           <h2 className="text-base font-bold">Admin Access Required</h2>
           <p className="text-xs text-[var(--color-text-muted)]">
-            UCP (User Control Panel), password management, and login session logs are restricted to authorized Admin accounts.
+            UAC (User Access Control), user-wise menu permissions, password management, and login session logs are restricted to authorized Admin accounts.
           </p>
         </div>
       </div>
@@ -720,7 +734,9 @@ export const UserControlWorkspace: React.FC = () => {
       category: defaultCat,
       status: 'Active',
       password: '',
-      confirmPassword: ''
+      confirmPassword: '',
+      useCustomMenus: false,
+      allowedMenus: getDefaultMenusForCategory(defaultCat)
     });
   };
 
@@ -743,7 +759,9 @@ export const UserControlWorkspace: React.FC = () => {
       category: u.category,
       status: u.status || 'Active',
       password: '',
-      confirmPassword: ''
+      confirmPassword: '',
+      useCustomMenus: Array.isArray(u.allowedMenus),
+      allowedMenus: resolveEffectiveMenus(u.category, u.allowedMenus)
     });
   };
 
@@ -779,6 +797,14 @@ export const UserControlWorkspace: React.FC = () => {
 
     setSavingModal(true);
     try {
+      const modalAllowedMenus: ModuleTab[] | null = userModal.useCustomMenus
+        ? userModal.category === 'Admin' && !userModal.allowedMenus.includes('user_control')
+          ? [...userModal.allowedMenus, 'user_control']
+          : userModal.allowedMenus.filter(
+              id => id !== 'user_control' || userModal.category === 'Admin'
+            )
+        : null;
+
       if (userModal.mode === 'create') {
         const authHeader = await getAdminAuthHeader();
         if (!authHeader) {
@@ -804,7 +830,8 @@ export const UserControlWorkspace: React.FC = () => {
             unitScope: userModal.unitScope.trim(),
             category: userModal.category,
             status: userModal.status,
-            password: userModal.password
+            password: userModal.password,
+            ...(modalAllowedMenus ? { allowedMenus: modalAllowedMenus } : {})
           })
         });
         const data = (await resp.json()) as { error?: string };
@@ -818,7 +845,7 @@ export const UserControlWorkspace: React.FC = () => {
         });
         logAction(
           'Create',
-          'UCP',
+          'UAC',
           `Created ${userModal.category} account @${userModal.username.trim().toLowerCase()} (${userModal.displayName.trim()}).`
         );
         setUserModal(null);
@@ -838,7 +865,8 @@ export const UserControlWorkspace: React.FC = () => {
           department: userModal.department.trim(),
           unitScope: userModal.unitScope.trim(),
           category: userModal.category,
-          status: userModal.status
+          status: userModal.status,
+          allowedMenus: modalAllowedMenus
         };
         if (userModal.password.length > 0) {
           payload.newPassword = userModal.password;
@@ -864,7 +892,7 @@ export const UserControlWorkspace: React.FC = () => {
         });
         logAction(
           'Update',
-          'UCP',
+          'UAC',
           `Updated ${userModal.category} account @${userModal.username}${userModal.password ? ' (password reset)' : ''}.`
         );
         setUserModal(null);
@@ -878,7 +906,8 @@ export const UserControlWorkspace: React.FC = () => {
           department: userModal.department.trim(),
           unitScope: userModal.unitScope.trim(),
           category: userModal.category,
-          status: userModal.status
+          status: userModal.status,
+          allowedMenus: modalAllowedMenus
         });
         setFeedback({
           type: 'success',
@@ -886,7 +915,7 @@ export const UserControlWorkspace: React.FC = () => {
         });
         logAction(
           'Update',
-          'UCP',
+          'UAC',
           `Updated ${userModal.category} profile for ${userModal.displayName.trim()} (${userModal.email}).`
         );
         setUserModal(null);
@@ -1194,9 +1223,9 @@ export const UserControlWorkspace: React.FC = () => {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-[16px] font-bold text-[var(--color-text)] tracking-tight leading-tight">
-                  UCP — User Control Panel
+                  UAC — User Access Control
                 </h1>
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-[#009080]/12 text-[#007a6c] dark:text-teal-300 border border-[#009080]/30">
+                <span className="text-[11px] font-semibold text-[#007a6c] dark:text-teal-300">
                   Admin · Management · User
                 </span>
               </div>
@@ -1276,6 +1305,15 @@ export const UserControlWorkspace: React.FC = () => {
                 label: 'User Directory & Passwords',
                 icon: <Users className="w-3.5 h-3.5" />,
                 badge: String(allUsers.length)
+              },
+              {
+                id: 'menu_access' as UcpTab,
+                label: 'User Menu Access (UAC)',
+                icon: <ListChecks className="w-3.5 h-3.5" />,
+                badge:
+                  allUsers.filter(u => Array.isArray(u.allowedMenus)).length > 0
+                    ? `${allUsers.filter(u => Array.isArray(u.allowedMenus)).length} Custom`
+                    : `${MENU_CATALOG.length} Menus`
               },
               {
                 id: 'guest' as UcpTab,
@@ -1417,10 +1455,6 @@ export const UserControlWorkspace: React.FC = () => {
                       {stat.online} Online
                     </span>
                   </div>
-
-                  <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed">
-                    {meta.subtitle}
-                  </p>
 
                   <div className="flex items-baseline justify-between pt-2 border-t border-[var(--color-border)]">
                     <div className="flex items-baseline gap-1.5">
@@ -1785,6 +1819,27 @@ export const UserControlWorkspace: React.FC = () => {
                               </div>
                             ) : (
                               <div className="inline-flex items-center justify-end gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedMenuUserUid(u.uid);
+                                    setActiveSubTab('menu_access');
+                                  }}
+                                  title="Configure user-wise sidebar menu access in UAC"
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                                    Array.isArray(u.allowedMenus)
+                                      ? 'bg-[#009080]/12 border-[#009080]/35 text-[#007a6c] dark:text-teal-300 hover:bg-[#009080]/20'
+                                      : 'bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                                  }`}
+                                >
+                                  <ListChecks className="w-3 h-3" />
+                                  <span className="font-mono tabular-nums">
+                                    {resolveEffectiveMenus(u.category, u.allowedMenus).length}/
+                                    {u.category === 'Admin'
+                                      ? ALL_MENU_IDS.length
+                                      : OPERATIONAL_MENU_IDS.length}
+                                  </span>
+                                </button>
                                 {!isEnvAccount && (
                                   <button
                                     type="button"
@@ -1819,6 +1874,19 @@ export const UserControlWorkspace: React.FC = () => {
         </>
       )}
 
+      {/* ==================== TAB 1A: USER-WISE MENU ACCESS (UAC) ==================== */}
+      {activeSubTab === 'menu_access' && (
+        <UserMenuAccessManager
+          users={allUsers}
+          currentUid={currentUid}
+          initialSelectedUid={selectedMenuUserUid}
+          onUpdateUserMenus={updateUserMenuAccess}
+          onRefreshPortalUsers={loadPortalData}
+          onFeedback={setFeedback}
+          logAction={logAction}
+        />
+      )}
+
       {/* ==================== TAB 1B: ADMIN GUEST LOGIN ACCESS ==================== */}
       {activeSubTab === 'guest' && (
         <GuestAccessManager
@@ -1837,14 +1905,9 @@ export const UserControlWorkspace: React.FC = () => {
         <div className="space-y-4">
           <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl overflow-hidden">
             <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--color-border)] flex items-center justify-between">
-              <div>
-                <h2 className="text-[14px] font-bold text-[var(--color-text)]">
-                  Module Access Matrix by User Panel
-                </h2>
-                <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                  Defines ERP capabilities enforced across Admin, Management, User, and Guest accounts.
-                </p>
-              </div>
+              <h2 className="text-[14px] font-bold text-[var(--color-text)]">
+                Module Access Matrix by User Panel
+              </h2>
               <Shield className="w-4 h-4 text-[#009080]" />
             </div>
 
@@ -1929,14 +1992,9 @@ export const UserControlWorkspace: React.FC = () => {
                 <div className="w-9 h-9 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] flex items-center justify-center text-[#009080] shrink-0">
                   <Activity className="w-4 h-4" />
                 </div>
-                <div>
-                  <h2 className="text-[15px] font-bold text-[var(--color-text)] tracking-tight leading-snug">
-                    User Login &amp; Session Activity Monitor
-                  </h2>
-                  <p className="text-[12px] text-[var(--color-text-muted)] mt-0.5">
-                    Live authentication audit across Admin, Management, and User panels.
-                  </p>
-                </div>
+                <h2 className="text-[15px] font-bold text-[var(--color-text)] tracking-tight leading-snug">
+                  User Login &amp; Session Activity Monitor
+                </h2>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -2118,14 +2176,9 @@ export const UserControlWorkspace: React.FC = () => {
                     <div className="w-9 h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] flex items-center justify-center shrink-0">
                       {sec.icon}
                     </div>
-                    <div>
-                      <h3 className="text-[14px] font-bold text-[var(--color-text)] leading-snug">
-                        {sec.title}
-                      </h3>
-                      <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                        {sec.subtitle}
-                      </p>
-                    </div>
+                    <h3 className="text-[14px] font-bold text-[var(--color-text)] leading-snug">
+                      {sec.title}
+                    </h3>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--color-text-muted)] font-mono">
@@ -2281,16 +2334,11 @@ export const UserControlWorkspace: React.FC = () => {
                 <div className="w-8 h-8 rounded-lg bg-[#009080]/12 text-[#009080] flex items-center justify-center">
                   <UserCog className="w-4 h-4" />
                 </div>
-                <div>
-                  <h2 className="text-sm font-bold text-[var(--color-text)]">
-                    {userModal.mode === 'create'
-                      ? 'Create New User Account'
-                      : `Edit User · ${userModal.displayName || userModal.username}`}
-                  </h2>
-                  <p className="text-[11px] text-[var(--color-text-muted)]">
-                    Configure user profile details, panel role (Admin / Management / User), and login credentials.
-                  </p>
-                </div>
+                <h2 className="text-sm font-bold text-[var(--color-text)]">
+                  {userModal.mode === 'create'
+                    ? 'Create New User Account'
+                    : `Edit User · ${userModal.displayName || userModal.username}`}
+                </h2>
               </div>
               <button
                 type="button"
@@ -2333,13 +2381,6 @@ export const UserControlWorkspace: React.FC = () => {
                           </span>
                           {selected && <CheckCircle2 className="w-3.5 h-3.5 text-[#009080]" />}
                         </div>
-                        <p className="text-[10.5px] text-[var(--color-text-muted)] mt-1 leading-snug">
-                          {cat === 'Admin'
-                            ? 'Full ERP & UCP control'
-                            : cat === 'Management'
-                              ? 'Executive dashboards & reports'
-                              : 'Standard operational access'}
-                        </p>
                       </button>
                     );
                   })}
@@ -2599,6 +2640,137 @@ export const UserControlWorkspace: React.FC = () => {
                   )}
                 </div>
               )}
+
+              {/* Sidebar Menu Access (UAC) Section */}
+              <div className="space-y-3 pt-2 border-t border-[var(--color-border)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
+                    {userModal.targetSource === 'portal' ? '4.' : '3.'} Sidebar Menu Access (UAC)
+                  </label>
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)] gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setUserModal(prev =>
+                          prev
+                            ? {
+                                ...prev,
+                                useCustomMenus: false,
+                                allowedMenus: getDefaultMenusForCategory(prev.category)
+                              }
+                            : prev
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        !userModal.useCustomMenus
+                          ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                      }`}
+                    >
+                      Role Default
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setUserModal(prev =>
+                          prev
+                            ? {
+                                ...prev,
+                                useCustomMenus: true,
+                                allowedMenus: resolveEffectiveMenus(prev.category, prev.allowedMenus)
+                              }
+                            : prev
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        userModal.useCustomMenus
+                          ? 'bg-[#009080] text-white'
+                          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                      }`}
+                    >
+                      Custom Menu List
+                    </button>
+                  </div>
+                </div>
+
+                {userModal.useCustomMenus && (
+                  <div className="space-y-2.5 bg-[var(--color-surface-2)]/40 border border-[var(--color-border)] rounded-lg p-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] mr-1">
+                        Presets:
+                      </span>
+                      {MENU_ACCESS_PRESETS.map(preset => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            setUserModal(prev => {
+                              if (!prev) return prev;
+                              const next = [...preset.menus];
+                              if (prev.category === 'Admin' && !next.includes('user_control')) {
+                                next.push('user_control');
+                              }
+                              return { ...prev, useCustomMenus: true, allowedMenus: next };
+                            })
+                          }
+                          className="px-2 py-0.5 rounded text-[10.5px] font-medium bg-[var(--color-surface)] hover:bg-[#009080]/10 hover:text-[#007a6c] dark:hover:text-teal-300 border border-[var(--color-border)] text-[var(--color-text)] cursor-pointer whitespace-nowrap"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {MENU_CATALOG.map(menu => {
+                        const isUacMenu = menu.id === 'user_control';
+                        const locked = isUacMenu;
+                        const checked = isUacMenu
+                          ? userModal.category === 'Admin'
+                          : userModal.allowedMenus.includes(menu.id);
+
+                        return (
+                          <label
+                            key={menu.id}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-xs transition-colors ${
+                              locked
+                                ? 'bg-[var(--color-surface-2)]/60 border-[var(--color-border)] opacity-70 cursor-not-allowed'
+                                : checked
+                                  ? 'bg-[#009080]/10 border-[#009080]/35 text-[var(--color-text)] cursor-pointer'
+                                  : 'bg-[var(--color-surface)] border-[var(--color-border)] text-[var(--color-text-muted)] cursor-pointer hover:text-[var(--color-text)]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={locked}
+                                onChange={() => {
+                                  if (locked) return;
+                                  setUserModal(prev => {
+                                    if (!prev) return prev;
+                                    const has = prev.allowedMenus.includes(menu.id);
+                                    const next = has
+                                      ? prev.allowedMenus.filter(id => id !== menu.id)
+                                      : [...prev.allowedMenus, menu.id];
+                                    return { ...prev, allowedMenus: next };
+                                  });
+                                }}
+                                className="accent-[#009080] rounded cursor-pointer disabled:cursor-not-allowed"
+                              />
+                              <span className="truncate font-medium">{menu.label}</span>
+                            </span>
+                            {locked && (
+                              <span className="text-[9.5px] font-mono text-[var(--color-text-muted)] shrink-0">
+                                {userModal.category === 'Admin' ? 'Required' : 'Admin Only'}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {modalError && (
                 <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">

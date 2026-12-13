@@ -11,14 +11,9 @@ export const IEHelpVerificationView: React.FC = () => {
       <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-          <div>
-            <h2 className="text-sm font-bold text-[var(--color-text)]">
-              Section 10 Excel Parity Verification (LAYOUT_FORMET_V4.xlsm)
-            </h2>
-            <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-              Live check running the pure calculation modules (<code>calc/ob.ts</code> &amp; <code>calc/thread.ts</code>) against the exact HANES Touser Chassis-B1 ground-truth values from the attached workbook.
-            </p>
-          </div>
+          <h2 className="text-sm font-bold text-[var(--color-text)]">
+            Section 10 Excel Parity Verification (LAYOUT_FORMET_V4.xlsm)
+          </h2>
         </div>
         <div className="text-right">
           <div

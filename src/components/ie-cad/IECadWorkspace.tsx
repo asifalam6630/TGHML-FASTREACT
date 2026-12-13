@@ -10,8 +10,7 @@ import {
   OBOperationRow,
   OBRevisionSnapshot,
   OperationBulletin,
-  ThreadRowOverride,
-  TrainingRecord
+  ThreadRowOverride
 } from '../../types/ieCad';
 import {
   ieCadRepository,
@@ -28,10 +27,8 @@ import {
   getLearningProfileForComplexity
 } from '../../calc/learningCurve';
 import { OperationBulletinTab } from './OperationBulletinTab';
-import { OperatorSkillMatrixTab } from './OperatorSkillMatrixTab';
 import { LearningCurveConfigTab } from './LearningCurveConfigTab';
 import { OperatorAllocationTab } from './OperatorAllocationTab';
-import { SkillGapAnalysisTab } from './SkillGapAnalysisTab';
 import { ThreadConsumptionTab } from './ThreadConsumptionTab';
 import { PrintViewsTab } from './PrintViewsTab';
 import {
@@ -50,10 +47,8 @@ import {
 type TopSection = 'dashboard' | 'workspace';
 type WorkspaceTab =
   | 'obd'
-  | 'skill_matrix'
   | 'lc_config'
   | 'allocation'
-  | 'skill_gap'
   | 'thread'
   | 'print';
 
@@ -66,10 +61,8 @@ function loadSavedIENavState(): {
 } {
   const validTabs: WorkspaceTab[] = [
     'obd',
-    'skill_matrix',
     'lc_config',
     'allocation',
-    'skill_gap',
     'thread',
     'print'
   ];
@@ -556,27 +549,6 @@ export const IECadWorkspace: React.FC = () => {
       );
     },
     [activeBulletin, handleUpdateOperations]
-  );
-
-  const handleScheduleTraining = useCallback(
-    (
-      record: Omit<TrainingRecord, 'id' | 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'>
-    ) => {
-      const now = new Date().toISOString();
-      const newRecord: TrainingRecord = {
-        ...record,
-        id: `trn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        createdBy: actorName,
-        updatedBy: actorName,
-        createdAt: now,
-        updatedAt: now
-      };
-      updateStore(prev => ({
-        ...prev,
-        trainingHistory: [newRecord, ...prev.trainingHistory]
-      }));
-    },
-    [actorName, updateStore]
   );
 
   // --- Workflow: Status transitions (Draft -> Approved -> Locked -> Revise) ---
@@ -1109,29 +1081,15 @@ export const IECadWorkspace: React.FC = () => {
             </div>
           </div>
 
-          {/* Integrated Operation Bulletin Module Navigation (Section 13 + Thread & Print) */}
+          {/* Integrated Operation Bulletin Module Navigation */}
           <div className="print:hidden border-b border-[var(--color-border)] flex flex-wrap items-center gap-1 pb-2">
             {(
               [
                 { id: 'obd', label: '1. Operation Breakdown' },
-                { id: 'skill_matrix', label: '2. Operator Skill Matrix' },
-                { id: 'lc_config', label: '3. Learning Curve Config' },
-                { id: 'allocation', label: '4. Operator Allocation' },
-                {
-                  id: 'skill_gap',
-                  label:
-                    skillGapSummary &&
-                    skillGapSummary.trainingRequiredCount +
-                      skillGapSummary.reassignmentRecommendedCount >
-                      0
-                      ? `5. Skill Gap Analysis (${
-                          skillGapSummary.trainingRequiredCount +
-                          skillGapSummary.reassignmentRecommendedCount
-                        })`
-                      : '5. Skill Gap Analysis'
-                },
-                { id: 'thread', label: '6. Thread Consumption' },
-                { id: 'print', label: '7. Print & Export' }
+                { id: 'lc_config', label: '2. Learning Curve Config' },
+                { id: 'allocation', label: '3. Operator Allocation' },
+                { id: 'thread', label: '4. Thread Consumption' },
+                { id: 'print', label: '5. Print & Export' }
               ] as const
             ).map(tab => {
               const active = workspaceTab === tab.id;
@@ -1152,7 +1110,7 @@ export const IECadWorkspace: React.FC = () => {
             })}
           </div>
 
-          {/* Tab 1: Operation Breakdown (OBD + IE Skill & Learning Fields + Allocation + Sketch & Revisions) */}
+          {/* Tab 1: Operation Breakdown */}
           {workspaceTab === 'obd' && (
             <OperationBulletinTab
               bulletin={activeBulletin}
@@ -1177,18 +1135,7 @@ export const IECadWorkspace: React.FC = () => {
             />
           )}
 
-          {/* Tab 2: Operator Skill Matrix */}
-          {workspaceTab === 'skill_matrix' && (
-            <OperatorSkillMatrixTab
-              store={store}
-              activeBulletin={activeBulletin}
-              actorName={actorName}
-              canApprove={true}
-              onUpdateStore={updateStore}
-            />
-          )}
-
-          {/* Tab 3: Learning Curve Configuration */}
+          {/* Tab 2: Learning Curve Configuration */}
           {workspaceTab === 'lc_config' && (
             <LearningCurveConfigTab
               config={store.learningCurveConfig}
@@ -1199,7 +1146,7 @@ export const IECadWorkspace: React.FC = () => {
             />
           )}
 
-          {/* Tab 4: Operator Allocation (Skill-Aware with Explicit Confirmation) */}
+          {/* Tab 3: Operator Allocation */}
           {workspaceTab === 'allocation' && skillGapSummary && (
             <OperatorAllocationTab
               bulletin={activeBulletin}
@@ -1211,21 +1158,6 @@ export const IECadWorkspace: React.FC = () => {
               canConfirmAllocation={true}
               onConfirmOperatorAssignment={handleConfirmOperatorAssignment}
               onUpdateOperationRow={handleUpdateSingleOperationRow}
-            />
-          )}
-
-          {/* Tab 5: Skill Gap Analysis */}
-          {workspaceTab === 'skill_gap' && skillGapSummary && (
-            <SkillGapAnalysisTab
-              bulletin={activeBulletin}
-              skillGapSummary={skillGapSummary}
-              operators={store.operators}
-              assessments={store.skillAssessments}
-              trainingHistory={store.trainingHistory}
-              readOnly={isLocked}
-              onScheduleTraining={handleScheduleTraining}
-              onNavigateToAllocation={() => setWorkspaceTab('allocation')}
-              onNavigateToSkillMatrix={() => setWorkspaceTab('skill_matrix')}
             />
           )}
 
@@ -1269,11 +1201,6 @@ export const IECadWorkspace: React.FC = () => {
               <h3 className="text-sm font-bold text-[var(--color-text)]">
                 {newCopyFromStyleId ? 'Copy from Existing Style' : 'Create New Style & Operation Bulletin'}
               </h3>
-              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                {newCopyFromStyleId
-                  ? 'Copies all operations, SMVs, and machines into a new Draft bulletin (Rev 1).'
-                  : 'Connect an existing style from the Planning Style Library or enter a new Style No (auto-synced to Planning Style Library).'}
-              </p>
             </div>
 
             {newModalError && (

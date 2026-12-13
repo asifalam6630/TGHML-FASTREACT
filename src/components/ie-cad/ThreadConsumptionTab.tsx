@@ -266,14 +266,9 @@ export const ThreadConsumptionTab: React.FC<ThreadConsumptionTabProps> = ({
       {/* Side-by-Side Review Grid: OB Reference (Left) + Thread Calculation (Right) */}
       <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] overflow-hidden">
         <div className="px-4 py-3 border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-bold text-[var(--color-text)]">
-              Side-by-Side OB &amp; Thread Consumption Review
-            </h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              All {threadResult.rows.length} OB operations linked automatically · Exact Machine Master lookup (with alias support)
-            </p>
-          </div>
+          <h3 className="text-sm font-bold text-[var(--color-text)]">
+            Side-by-Side OB &amp; Thread Consumption Review
+          </h3>
         </div>
 
         <div className="overflow-x-auto">

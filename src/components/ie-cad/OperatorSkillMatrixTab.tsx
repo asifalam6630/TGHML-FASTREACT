@@ -937,9 +937,6 @@ export const OperatorSkillMatrixTab: React.FC<OperatorSkillMatrixTabProps> = ({
         <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] overflow-hidden">
           <div className="px-4 py-3 border-b border-[var(--color-border)]">
             <h3 className="text-sm font-bold text-[var(--color-text)]">Operation-wise Approved Skill Availability</h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Count of certified operators across L1–L5 for each operation (only IE-approved ratings count toward qualified capacity)
-            </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
@@ -991,12 +988,7 @@ export const OperatorSkillMatrixTab: React.FC<OperatorSkillMatrixTabProps> = ({
         <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] overflow-hidden">
           <div className="px-4 py-3 border-b border-[var(--color-border)] flex items-center gap-2">
             <GraduationCap className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <div>
-              <h3 className="text-sm font-bold text-[var(--color-text)]">Operator Training History &amp; Skill Upgradation</h3>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Tracks active &amp; completed operator upskilling scheduled from Skill Gap Analysis
-              </p>
-            </div>
+            <h3 className="text-sm font-bold text-[var(--color-text)]">Operator Training History &amp; Skill Upgradation</h3>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
@@ -1070,12 +1062,7 @@ export const OperatorSkillMatrixTab: React.FC<OperatorSkillMatrixTabProps> = ({
         <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] overflow-hidden">
           <div className="px-4 py-3 border-b border-[var(--color-border)] flex items-center gap-2">
             <History className="w-4 h-4 text-[var(--color-text-muted)]" />
-            <div>
-              <h3 className="text-sm font-bold text-[var(--color-text)]">Skill Assessment Audit Trail</h3>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Immutable chronological log of skill assessments, upgrades, and IE approvals
-              </p>
-            </div>
+            <h3 className="text-sm font-bold text-[var(--color-text)]">Skill Assessment Audit Trail</h3>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">

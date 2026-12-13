@@ -12,6 +12,7 @@ export type ModuleTab =
   | 'engine'
   | 'production_tracking'
   | 'ie_cad'
+  | 'operator_skill_matrix'
   | 'orders'
   | 'import'
   | 'allocation'

@@ -1,15 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
-import { ThemeMode, ModuleTab } from '../types';
+import { ThemeMode } from '../types';
+import { getMenuLabel } from '../config/menuConfig';
 import { assetUrl } from '../utils/apiUrl';
 import {
-  LayoutGrid,
-  Database,
-  FileSpreadsheet,
-  BookOpen,
-  BarChart3,
-  History,
   Laptop,
   RotateCcw,
   ChevronDown,
@@ -22,15 +17,20 @@ import {
   Leaf,
   Zap,
   ShieldCheck,
-  Compass,
   LogOut,
   Briefcase,
-  Scissors,
   UserCheck,
-  ClipboardCheck,
   Eye,
-  Activity
+  Activity,
+  PanelLeft
 } from 'lucide-react';
+
+interface HeaderProps {
+  sidebarOpen: boolean;
+  onSidebarTriggerEnter: () => void;
+  onSidebarTriggerLeave: () => void;
+  onSidebarToggleClick: () => void;
+}
 
 interface ThemeOption {
   id: ThemeMode;
@@ -100,15 +100,17 @@ const THEME_OPTIONS: ThemeOption[] = [
   }
 ];
 
-export const Header: React.FC = () => {
+export const Header: React.FC<HeaderProps> = ({
+  sidebarOpen,
+  onSidebarTriggerEnter,
+  onSidebarTriggerLeave,
+  onSidebarToggleClick
+}) => {
   const {
     theme,
     setTheme,
     setPreviewTheme,
     activeTab,
-    setActiveTab,
-    plans,
-    auditLogs,
     resetToDemoData
   } = useApp();
 
@@ -146,49 +148,56 @@ export const Header: React.FC = () => {
   const hasFullWorkspaceAccess = isAdmin || isGuest;
   const displayName = profile?.displayName || firebaseUser?.displayName || 'Turag User';
   const userInitial = displayName.trim().charAt(0).toUpperCase() || 'T';
-
-  const allTabs: {
-    id: ModuleTab;
-    label: string;
-    icon: React.ReactNode;
-    count?: number;
-    adminOnly?: boolean;
-  }[] = [
-    { id: 'planning', label: 'Planning Board', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
-    { id: 'reports', label: 'Master Schedule', icon: <BarChart3 className="w-3.5 h-3.5" /> },
-    { id: 'engine', label: 'Line Allocation', icon: <Compass className="w-3.5 h-3.5" /> },
-    { id: 'production_tracking', label: 'Production Status', icon: <ClipboardCheck className="w-3.5 h-3.5" /> },
-    { id: 'ie_cad', label: 'IE Engineering', icon: <Scissors className="w-3.5 h-3.5" /> },
-    { id: 'orders', label: 'Order Database', icon: <Database className="w-3.5 h-3.5" />, count: plans.length },
-    { id: 'import', label: 'Excel Upload', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
-    { id: 'master', label: 'Master Data', icon: <BookOpen className="w-3.5 h-3.5" /> },
-    { id: 'audit', label: 'Audit Log', icon: <History className="w-3.5 h-3.5" />, count: auditLogs.length },
-    { id: 'user_control', label: 'UCP · User Control', icon: <ShieldCheck className="w-3.5 h-3.5" />, adminOnly: true }
-  ];
-
-  const tabs = allTabs.filter(tab => !tab.adminOnly || isAdmin);
+  const activeMenuLabel = getMenuLabel(activeTab);
 
   return (
-    <header className="print:hidden w-full bg-[var(--color-surface)] text-[var(--color-text)] border-b border-[var(--color-border)] shrink-0 sticky top-0 z-40 transition-colors">
-      {/* Row 1: Brand Title + Account, Theme & Sign Out */}
-      <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-3">
-        {/* Brand Zone */}
-        <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)]/80 border border-[var(--color-border)] shadow-2xs">
-          <span className="inline-flex items-center shrink-0">
-            <img
-              src={assetUrl('assets/aistudio/image_bfec73ab.png')}
-              alt="TURAG"
-              className="h-5.5 w-auto object-contain select-none"
+    <header className="print:hidden w-full h-[53px] bg-[var(--color-surface)] text-[var(--color-text)] border-b border-[var(--color-border)] shrink-0 sticky top-0 z-50 transition-colors">
+      <div className="h-full px-3.5 flex items-center justify-between gap-3">
+        {/* Left Zone: Sidebar Menu Trigger + Brand Lockup + Active Module Context */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onMouseEnter={onSidebarTriggerEnter}
+            onMouseLeave={onSidebarTriggerLeave}
+            onClick={onSidebarToggleClick}
+            aria-expanded={sidebarOpen}
+            aria-label="Open navigation menu"
+            className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              sidebarOpen
+                ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white'
+                : 'bg-[var(--color-surface-2)] text-[var(--color-text)] border-[var(--color-border)] hover:bg-[var(--color-surface-3)]'
+            }`}
+          >
+            <PanelLeft className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Menu</span>
+          </button>
+
+          {/* Brand Zone */}
+          <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[var(--color-surface-2)]/80 border border-[var(--color-border)] shadow-2xs shrink-0">
+            <span className="inline-flex items-center shrink-0">
+              <img
+                src={assetUrl('assets/aistudio/image_bfec73ab.png')}
+                alt="TURAG"
+                className="h-5 w-auto object-contain select-none"
+              />
+            </span>
+            <span
+              className="h-4 w-px bg-gradient-to-b from-transparent via-[var(--color-text-muted)]/50 to-transparent"
+              aria-hidden="true"
             />
-          </span>
-          <span
-            className="h-4.5 w-px bg-gradient-to-b from-transparent via-[var(--color-text-muted)]/50 to-transparent"
-            aria-hidden="true"
-          />
-          <span className="inline-flex items-center gap-1.5 text-[15px] font-extrabold uppercase tracking-[0.22em] text-[var(--color-text)] leading-none whitespace-nowrap shrink-0 select-none">
-            <Activity className="w-4 h-4 text-[#d52434] stroke-[2.5] shrink-0" aria-hidden="true" />
-            <span>PULSE</span>
-          </span>
+            <span className="inline-flex items-center gap-1.5 text-[14px] font-extrabold uppercase tracking-[0.22em] text-[var(--color-text)] leading-none whitespace-nowrap shrink-0 select-none">
+              <Activity className="w-3.5 h-3.5 text-[#d52434] stroke-[2.5] shrink-0" aria-hidden="true" />
+              <span>PULSE</span>
+            </span>
+          </div>
+
+          {/* Current Active Module Breadcrumb */}
+          <div className="hidden md:flex items-center gap-2 text-xs text-[var(--color-text-muted)] min-w-0">
+            <span aria-hidden="true">/</span>
+            <span className="font-semibold text-[var(--color-text)] truncate whitespace-nowrap">
+              {activeMenuLabel}
+            </span>
+          </div>
         </div>
 
         {/* Right Controls: Signed-in User, Theme Palette, Admin Reset, Sign Out */}
@@ -268,13 +277,11 @@ export const Header: React.FC = () => {
                 onMouseLeave={() => setPreviewTheme(null)}
                 className="absolute right-0 top-full mt-2 w-72 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-2xl z-50 overflow-hidden"
               >
-                {/* Popover Header */}
                 <div className="px-3.5 py-2.5 border-b border-[var(--color-border)] flex items-center justify-between">
                   <span className="text-xs font-bold text-[var(--color-text)]">Theme Palette</span>
                   <span className="text-[11px] text-[var(--color-text-muted)]">6 Themes + Auto</span>
                 </div>
 
-                {/* Scrollable Theme Options */}
                 <div className="max-h-[268px] overflow-y-auto p-1.5 space-y-0.5">
                   {THEME_OPTIONS.map(opt => {
                     const isSelected = theme === opt.id;
@@ -308,7 +315,6 @@ export const Header: React.FC = () => {
                           </div>
                         </div>
 
-                        {/* Two Swatch Circles */}
                         <div className="flex items-center gap-1.5 shrink-0">
                           <span
                             className="w-4 h-4 rounded-full border border-slate-500/40 shadow-2xs"
@@ -324,7 +330,6 @@ export const Header: React.FC = () => {
                   })}
                 </div>
 
-                {/* Popover Footer */}
                 <div className="px-3.5 py-2 border-t border-[var(--color-border)] bg-[var(--color-surface-2)] flex items-center justify-between text-[11px] text-[var(--color-text-muted)]">
                   <span>Saved to your browser</span>
                   <span className="flex items-center gap-1 font-medium">
@@ -336,7 +341,7 @@ export const Header: React.FC = () => {
             )}
           </div>
 
-          {/* Admin & Guest Full-Access Demo Reset Control (Inline confirmation without window.confirm) */}
+          {/* Admin & Guest Full-Access Demo Reset Control */}
           {hasFullWorkspaceAccess &&
             (!confirmReset ? (
               <button
@@ -384,40 +389,6 @@ export const Header: React.FC = () => {
             <span>Sign Out</span>
           </button>
         </div>
-      </div>
-
-      {/* Row 2: Module Navigation Tabs */}
-      <div className="px-4 pb-2 pt-0.5 overflow-x-auto scrollbar-none">
-        <nav className="flex items-center gap-1.5 min-w-max">
-          {tabs.map(tab => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                  isActive
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 font-semibold shadow-xs'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-3)] font-medium'
-                }`}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-                {tab.count !== undefined && (
-                  <span
-                    className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-semibold ${
-                      isActive
-                        ? 'bg-slate-700 text-slate-100 dark:bg-slate-200 dark:text-slate-900'
-                        : 'bg-[var(--color-surface-3)] text-[var(--color-text)]'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
       </div>
     </header>
   );

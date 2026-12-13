@@ -493,9 +493,6 @@ export const GuestAccessManager: React.FC<GuestAccessManagerProps> = ({
                       {config.enabled ? 'Enabled' : 'Disabled'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                    Control whether external guests or buyers can sign in with read-only access.
-                  </p>
                 </div>
               </div>
 
@@ -534,9 +531,6 @@ export const GuestAccessManager: React.FC<GuestAccessManagerProps> = ({
                       <KeyRound className="w-3.5 h-3.5 text-[#009080]" />
                       <span>Admin Pass Code</span>
                     </div>
-                    <p className="text-[10.5px] text-[var(--color-text-muted)] mt-0.5 leading-snug">
-                      Guests must enter an Admin-issued pass code or invite link.
-                    </p>
                   </button>
 
                   <button
@@ -552,9 +546,6 @@ export const GuestAccessManager: React.FC<GuestAccessManagerProps> = ({
                       <Users className="w-3.5 h-3.5 text-amber-500" />
                       <span>Open One-Click Guest</span>
                     </div>
-                    <p className="text-[10.5px] text-[var(--color-text-muted)] mt-0.5 leading-snug">
-                      Visitors enter read-only Guest View directly with their name.
-                    </p>
                   </button>
                 </div>
               </div>
@@ -642,14 +633,9 @@ export const GuestAccessManager: React.FC<GuestAccessManagerProps> = ({
             <div className="w-9 h-9 rounded-lg bg-amber-500/12 border border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
               <KeyRound className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-[14px] font-bold text-[var(--color-text)]">
-                Generate Guest Access Pass
-              </h2>
-              <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                Issue a time-limited, revocable pass code and direct invite link for buyers, auditors, or visitors.
-              </p>
-            </div>
+            <h2 className="text-[14px] font-bold text-[var(--color-text)]">
+              Generate Guest Access Pass
+            </h2>
           </div>
 
           <form onSubmit={handleCreatePass} className="space-y-3 pt-2 border-t border-[var(--color-border)]">
@@ -790,14 +776,9 @@ export const GuestAccessManager: React.FC<GuestAccessManagerProps> = ({
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <Ticket className="w-5 h-5 text-[#009080] shrink-0 mt-0.5" />
-              <div>
-                <h3 className="text-xs font-bold text-[var(--color-text)]">
-                  Guest Pass Ready to Share — {createdPass.label}
-                </h3>
-                <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                  Copy this pass code or direct invite link now. For security, the plaintext code is stored hashed on the server and shown only once.
-                </p>
-              </div>
+              <h3 className="text-xs font-bold text-[var(--color-text)]">
+                Guest Pass Ready to Share — {createdPass.label}
+              </h3>
             </div>
             <button
               type="button"
@@ -854,14 +835,9 @@ export const GuestAccessManager: React.FC<GuestAccessManagerProps> = ({
       {/* 3. Issued Guest Access Passes Table */}
       <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl overflow-hidden">
         <div className="px-4 sm:px-5 py-3 border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-[13.5px] font-bold text-[var(--color-text)]">
-              Issued Guest Access Passes ({passes.length})
-            </h3>
-            <p className="text-[11px] text-[var(--color-text-muted)]">
-              Revoking a pass immediately ends all active guest sessions created with that pass.
-            </p>
-          </div>
+          <h3 className="text-[13.5px] font-bold text-[var(--color-text)]">
+            Issued Guest Access Passes ({passes.length})
+          </h3>
           <button
             type="button"
             onClick={() => void loadGuestData()}

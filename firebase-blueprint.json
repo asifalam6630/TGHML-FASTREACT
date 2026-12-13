@@ -61,7 +61,11 @@
         "status": {
           "type": "string",
           "enum": ["Active", "Disabled"],
-          "description": "Optional account status managed by Admin in UCP."
+          "description": "Optional account status managed by Admin in UAC."
+        },
+        "allowedMenus": {
+          "type": "array",
+          "description": "Optional user-wise list of authorized sidebar menu module IDs managed in UAC."
         },
         "createdAt": {
           "type": "string",

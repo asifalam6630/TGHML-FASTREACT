@@ -332,9 +332,6 @@ export const OrderDatabase: React.FC = () => {
           <h1 className="text-base font-bold tracking-tight text-[var(--color-text)]">
             Centralized Order Database
           </h1>
-          <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-            Master buyer orders registry with ERP tracking, process routes, and automatic sewing line allocation
-          </p>
         </div>
 
         <div className="flex items-center gap-2.5">

@@ -246,9 +246,6 @@ export const ExcelImportWorkspace: React.FC = () => {
             <FileSpreadsheet className="w-5 h-5 text-emerald-500" />
             <span>Excel / CSV File Upload &amp; Turag Monthly Plan Importer</span>
           </h2>
-          <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-            Import real Turag Sewing Line Production Plan workbooks (.csv / .xlsx) with automatic Factory → Unit → Line creation &amp; FRP timeline generation
-          </p>
         </div>
 
         <button
@@ -563,9 +560,6 @@ export const ExcelImportWorkspace: React.FC = () => {
             <UploadCloud className="w-8 h-8 text-sky-500 mb-2" />
             <p className="text-xs font-semibold text-[var(--color-text)]">
               Drag &amp; Drop Turag .csv or .xlsx workbook here
-            </p>
-            <p className="text-[11px] text-[var(--color-text-muted)] mt-1">
-              Auto-detects Turag Monthly Sewing Plans or standard PO tables
             </p>
             <input
               type="file"

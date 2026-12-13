@@ -1378,7 +1378,6 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
           <div className="border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)] overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--color-border)]">
               <h3 className="text-sm font-bold text-[var(--color-text)]">Machine Requirement</h3>
-              <p className="text-xs text-[var(--color-text-muted)]">ROUNDUP(Σ Actual Loading)</p>
             </div>
             <table className="w-full text-left text-xs border-collapse">
               <thead>

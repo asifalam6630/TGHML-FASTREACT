@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   User,
   onAuthStateChanged,
@@ -8,10 +8,12 @@ import {
 import {
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
   setDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   Timestamp
 } from 'firebase/firestore';
 import {
@@ -25,6 +27,12 @@ import {
   sanitizeDocId,
   sanitizeString
 } from '../firebase';
+import { ModuleTab } from '../types';
+import {
+  hasMenuPermission,
+  resolveEffectiveMenus,
+  sanitizeAllowedMenus
+} from '../config/menuConfig';
 import { apiUrl, isStaticHostWithoutApi } from '../utils/apiUrl';
 
 export type LoginCategory = 'Admin' | 'Management' | 'User' | 'Guest';
@@ -58,6 +66,7 @@ export interface AuthUserProfile {
   department: string;
   unitScope?: string;
   status?: AccountStatus;
+  allowedMenus?: ModuleTab[];
   passwordSet?: boolean;
   passwordUpdatedAt?: string | null;
   source?: 'env' | 'setup' | 'admin_created' | 'google';
@@ -75,6 +84,7 @@ export interface UpdateFirestoreUserPayload {
   unitScope?: string;
   category?: LoginCategory;
   status?: AccountStatus;
+  allowedMenus?: ModuleTab[] | null;
 }
 
 export interface PendingRoleNotice {
@@ -100,6 +110,8 @@ interface AuthContextValue {
   guestAccessStatus: GuestAccessPublicStatus;
   profile: AuthUserProfile | null;
   activeCategory: LoginCategory | null;
+  effectiveAllowedMenus: ModuleTab[];
+  hasMenuAccess: (tab: ModuleTab) => boolean;
   isAuthorizedAdmin: boolean;
   isBootstrappedAdmin: boolean;
   authReady: boolean;
@@ -125,6 +137,11 @@ interface AuthContextValue {
     targetUid: string,
     targetEmail: string,
     updates: UpdateFirestoreUserPayload
+  ) => Promise<void>;
+  updateUserMenuAccess: (
+    targetUid: string,
+    targetCategory: LoginCategory,
+    allowedMenus: ModuleTab[] | null
   ) => Promise<void>;
 }
 
@@ -196,6 +213,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isAuthorizedAdmin = Boolean(isBootstrappedAdmin || profile?.category === 'Admin');
   const isAuthenticated = Boolean(
     (firebaseUser || portalToken || authMethod === 'guest') && activeCategory
+  );
+
+  const effectiveAllowedMenus = useMemo(
+    () => resolveEffectiveMenus(activeCategory, profile?.allowedMenus),
+    [activeCategory, profile?.allowedMenus]
+  );
+
+  const hasMenuAccess = useCallback(
+    (tab: ModuleTab) => hasMenuPermission(tab, effectiveAllowedMenus),
+    [effectiveAllowedMenus]
   );
 
   const getAdminAuthHeader = useCallback(async (): Promise<Record<string, string> | null> => {
@@ -605,13 +632,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, [createLoginSessionRecord, markAuthReadyIfBothSettled, syncUserProfileFromFirestore]);
 
+  // Real-time Firestore listener on current Google user's profile so UAC menu changes apply immediately
+  useEffect(() => {
+    if (authMethod !== 'google' || !firebaseUser?.uid) return;
+    const safeUid = sanitizeDocId(firebaseUser.uid);
+    const userDocRef = doc(db, 'users', safeUid);
+    const unsub = onSnapshot(
+      userDocRef,
+      snap => {
+        if (!snap.exists()) return;
+        const data = snap.data() as AuthUserProfile;
+        setProfile(prev => {
+          if (!prev || prev.uid !== safeUid) return prev;
+          const sanitizedMenus = sanitizeAllowedMenus(data.allowedMenus, prev.category);
+          return {
+            ...prev,
+            displayName: data.displayName || prev.displayName,
+            department: data.department || prev.department,
+            status: data.status || prev.status,
+            allowedMenus: sanitizedMenus
+          };
+        });
+      },
+      err => {
+        console.error('Live profile sync error:', err);
+      }
+    );
+    return () => unsub();
+  }, [authMethod, firebaseUser?.uid]);
+
   const setupPortalCredentials = useCallback(async (payload: PortalSetupPayload) => {
     setAuthError(null);
     setPendingRoleNotice(null);
     if (isStaticHostWithoutApi()) {
       setPortalApiAvailable(false);
       setAuthError(
-        'Username/password login requires the Cloud Run auth backend (VITE_API_BASE_URL). Please use Continue with Google instead.'
+        'Username/password login requires the authentication backend (VITE_API_BASE_URL) to be configured.'
       );
       return;
     }
@@ -630,7 +686,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!contentType.includes('application/json')) {
         setPortalApiAvailable(false);
         setAuthError(
-          'Authentication backend is not reachable at this URL. Use Continue with Google, or verify VITE_API_BASE_URL points to your Cloud Run service.'
+          'Authentication backend is not reachable at this URL. Verify VITE_API_BASE_URL points to your backend service.'
         );
         return;
       }
@@ -659,7 +715,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthReady(true);
     } catch {
       setAuthError(
-        'Unable to reach the authentication server. If using GitHub Pages, sign in with Google or verify VITE_API_BASE_URL.'
+        'Unable to reach the authentication server. Please verify VITE_API_BASE_URL.'
       );
     } finally {
       setIsSigningIn(false);
@@ -672,7 +728,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isStaticHostWithoutApi()) {
       setPortalApiAvailable(false);
       setAuthError(
-        'Username/password login requires the Cloud Run auth backend (VITE_API_BASE_URL) to be configured in GitHub Actions Variables. Use Continue with Google below to sign in right away.'
+        'Username/password login requires the authentication backend (VITE_API_BASE_URL) to be configured.'
       );
       return;
     }
@@ -691,7 +747,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!contentType.includes('application/json')) {
         setPortalApiAvailable(false);
         setAuthError(
-          'Authentication backend is not available on this static host. Use Continue with Google, or configure VITE_API_BASE_URL with your Cloud Run API URL.'
+          'Authentication backend is not available on this host. Configure VITE_API_BASE_URL or continue in Guest Mode.'
         );
         return;
       }
@@ -721,7 +777,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthReady(true);
     } catch {
       setAuthError(
-        'Unable to reach the authentication server. Use Continue with Google, or verify your Cloud Run service URL (VITE_API_BASE_URL) and CORS_ALLOWED_ORIGINS.'
+        'Unable to reach the authentication server. Please verify your backend service URL (VITE_API_BASE_URL) and CORS_ALLOWED_ORIGINS.'
       );
     } finally {
       setIsSigningIn(false);
@@ -1070,6 +1126,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (updates.status !== undefined) {
         payload.status = updates.status;
       }
+      if (updates.allowedMenus !== undefined) {
+        if (updates.allowedMenus === null) {
+          payload.allowedMenus = deleteField();
+        } else {
+          const targetCat = updates.category || 'User';
+          const cleaned = sanitizeAllowedMenus(updates.allowedMenus, targetCat) ?? [];
+          payload.allowedMenus =
+            targetCat === 'Admin' && !cleaned.includes('user_control')
+              ? [...cleaned, 'user_control']
+              : cleaned;
+        }
+      }
 
       try {
         await updateDoc(doc(db, 'users', safeUid), payload);
@@ -1078,6 +1146,71 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     },
     [firebaseUser, isAuthorizedAdmin]
+  );
+
+  const updateUserMenuAccess = useCallback(
+    async (
+      targetUid: string,
+      targetCategory: LoginCategory,
+      allowedMenus: ModuleTab[] | null
+    ) => {
+      if (!isAuthorizedAdmin) {
+        throw new Error('Only Admin users can configure user-wise menu access.');
+      }
+
+      const normalizedMenus =
+        allowedMenus === null
+          ? null
+          : (() => {
+              const cleaned = sanitizeAllowedMenus(allowedMenus, targetCategory) ?? [];
+              if (targetCategory === 'Admin' && !cleaned.includes('user_control')) {
+                return [...cleaned, 'user_control'] as ModuleTab[];
+              }
+              return cleaned;
+            })();
+
+      // Portal account update via server API
+      if (targetUid.startsWith('portal_')) {
+        const authHeader = await getAdminAuthHeader();
+        if (!authHeader) {
+          throw new Error('Admin authentication header unavailable.');
+        }
+        const targetUsername = targetUid.replace(/^portal_/, '');
+        const resp = await fetch(apiUrl(`/api/auth/users/${encodeURIComponent(targetUsername)}`), {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            ...authHeader
+          },
+          body: JSON.stringify({ allowedMenus: normalizedMenus })
+        });
+        const data = (await resp.json()) as { error?: string; user?: AuthUserProfile };
+        if (!resp.ok) {
+          throw new Error(data.error || 'Unable to update user menu access.');
+        }
+        if (profile?.uid === targetUid && data.user) {
+          setProfile(prev => (prev ? { ...prev, allowedMenus: data.user?.allowedMenus } : prev));
+        }
+        return;
+      }
+
+      // Firebase Google account update in Firestore
+      if (!firebaseUser) {
+        throw new Error('Google Admin session required to update Firebase user menu permissions.');
+      }
+      const safeUid = sanitizeDocId(targetUid);
+      try {
+        await updateDoc(doc(db, 'users', safeUid), {
+          allowedMenus: normalizedMenus === null ? deleteField() : normalizedMenus,
+          updatedAt: serverTimestamp()
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${safeUid}`);
+      }
+    },
+    [firebaseUser, getAdminAuthHeader, isAuthorizedAdmin, profile?.uid]
   );
 
   return (
@@ -1093,6 +1226,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         guestAccessStatus,
         profile,
         activeCategory,
+        effectiveAllowedMenus,
+        hasMenuAccess,
         isAuthorizedAdmin,
         isBootstrappedAdmin,
         authReady,
@@ -1110,7 +1245,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signOutUser,
         clearAuthError,
         updateUserCategory,
-        updateFirestoreUserProfile
+        updateFirestoreUserProfile,
+        updateUserMenuAccess
       }}
     >
       {children}

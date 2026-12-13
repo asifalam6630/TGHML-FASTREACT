@@ -275,10 +275,6 @@ export const ProductionTrackingPanel: React.FC<ProductionTrackingPanelProps> = (
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed">
-                Orders automatically transition to <strong>Production Completed</strong> and move to
-                Completed History only when all selected stages meet the target threshold.
-              </p>
               <div className="space-y-1.5">
                 <label className="flex items-center justify-between gap-2 text-[11px]">
                   <span>Require Cutting Complete</span>

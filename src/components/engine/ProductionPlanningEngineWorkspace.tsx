@@ -508,9 +508,6 @@ export const ProductionPlanningEngineWorkspace: React.FC = () => {
               <h3 className="text-xs font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
                 Configurable Process Lead Times (Working Days — Asia/Dhaka)
               </h3>
-              <p className="text-[11px] text-[var(--color-text-muted)]">
-                Backward planning deducts Finishing + Final Inspection + Packing + Dispatch from Ex-factory date automatically.
-              </p>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -575,9 +572,6 @@ export const ProductionPlanningEngineWorkspace: React.FC = () => {
                 <ShieldAlert className="w-4 h-4 text-sky-500" />
                 <span>Confirm Schedule Revision — PO {selectedCard.poNumber}</span>
               </h3>
-              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                Only this order will be updated. Existing sewn actuals ({selectedCard.sewnQty.toLocaleString()} pcs) and all completed T&amp;A actual dates will be strictly preserved.
-              </p>
             </div>
             <button
               type="button"
@@ -1504,9 +1498,6 @@ export const ProductionPlanningEngineWorkspace: React.FC = () => {
                 <Flame className="w-4 h-4 text-amber-500" />
                 <span>Sewing Line Loading Heatmap (Finite Capacity Utilization %)</span>
               </h3>
-              <p className="text-[11px] text-[var(--color-text-muted)]">
-                Detects overlaps, manpower shortages, and &gt;100% line overloads across active sewing lines.
-              </p>
             </div>
             <div className="flex items-center gap-2 text-xs">
               <label className="text-[11px] text-[var(--color-text-muted)] font-semibold">Start Window:</label>
