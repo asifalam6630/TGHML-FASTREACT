@@ -155,12 +155,35 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || readOnly) return;
+    if (!file || readOnly || !file.type.startsWith('image/')) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdateBulletin({ imageDataUrl: reader.result });
-      }
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) return;
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 640;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          onUpdateBulletin({ imageDataUrl: rawUrl });
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        onUpdateBulletin({ imageDataUrl: canvas.toDataURL('image/jpeg', 0.75) });
+      };
+      img.onerror = () => onUpdateBulletin({ imageDataUrl: rawUrl });
+      img.src = rawUrl;
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -722,6 +745,16 @@ export const OperationBulletinTab: React.FC<OperationBulletinTabProps> = ({
                     className="p-1 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {!readOnly && resolvedStyleImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateBulletin({ imageDataUrl: undefined })}
+                    title="Delete style picture"
+                    className="p-1 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] hover:bg-rose-500/15 hover:text-rose-500 hover:border-rose-500/40 text-[var(--color-text-muted)] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 )}
                 {!readOnly && (

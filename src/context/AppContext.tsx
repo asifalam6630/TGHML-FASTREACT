@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   UserRole,
   AccessRole,
@@ -44,6 +44,12 @@ import {
   setPendingIEStyleRequest,
   subscribeIECadState
 } from '../services/ieCadRepository';
+import {
+  loadStylesFromIdb,
+  safeSetLocalStorage,
+  saveStylesToIdb,
+  stripStyleImagesForLocalStorage
+} from '../services/stylesStorage';
 import {
   DEFAULT_COMPLETION_CRITERIA,
   computeOrderProductionSnapshot,
@@ -434,6 +440,92 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [plans, setPlans] = useState<PlanCard[]>(() => getInitialState('plans', INITIAL_PLANS));
   const [buyers, setBuyers] = useState<Buyer[]>(() => getInitialState('buyers', INITIAL_BUYERS));
   const [styles, setStyles] = useState<Style[]>(() => getInitialState('styles', INITIAL_STYLES));
+  const [stylesHydrated, setStylesHydrated] = useState(false);
+  const stylesRef = useRef<Style[]>(styles);
+  stylesRef.current = styles;
+
+  // Hydrate full style records (including base64 garment images) from IndexedDB
+  useEffect(() => {
+    let mounted = true;
+    const CLEAR_4002_FLAG = 'turag_cleared_style_4002_pic_v1';
+    const shouldClear4002 = (() => {
+      try {
+        return localStorage.getItem(CLEAR_4002_FLAG) !== '1';
+      } catch {
+        return true;
+      }
+    })();
+
+    const strip4002Image = (list: Style[]): Style[] =>
+      list.map(s => {
+        if (s.code.trim().toUpperCase() === '4002' && s.imageDataUrl) {
+          const { imageDataUrl: _omit, ...rest } = s;
+          return rest;
+        }
+        return s;
+      });
+
+    void loadStylesFromIdb()
+      .then(async idbStyles => {
+        if (!mounted) return;
+        let nextStyles: Style[];
+        if (idbStyles && idbStyles.length > 0) {
+          // Merge any images still sitting in localStorage that aren't in IDB yet
+          const lsImages = new Map<string, string>();
+          stylesRef.current.forEach(s => {
+            if (s.imageDataUrl) lsImages.set(s.id, s.imageDataUrl);
+          });
+          nextStyles = idbStyles.map(s =>
+            !s.imageDataUrl && lsImages.has(s.id) ? { ...s, imageDataUrl: lsImages.get(s.id) } : s
+          );
+        } else {
+          // First-time migration from localStorage -> IndexedDB (preserving all images)
+          nextStyles = stylesRef.current;
+        }
+
+        if (shouldClear4002) {
+          nextStyles = strip4002Image(nextStyles);
+          void ieCadRepository.loadState().then(ieState => {
+            const has4002Img =
+              ieState.styles.some(st => st.styleNo.trim().toUpperCase() === '4002' && st.imageDataUrl) ||
+              ieState.bulletins.some(b => b.styleNo.trim().toUpperCase() === '4002' && b.imageDataUrl);
+            if (!has4002Img) return;
+            void ieCadRepository.saveState({
+              ...ieState,
+              styles: ieState.styles.map(st => {
+                if (st.styleNo.trim().toUpperCase() !== '4002') return st;
+                const { imageDataUrl: _omit, ...rest } = st;
+                return rest;
+              }),
+              bulletins: ieState.bulletins.map(b => {
+                if (b.styleNo.trim().toUpperCase() !== '4002') return b;
+                const { imageDataUrl: _omit, ...rest } = b;
+                return rest;
+              })
+            });
+          });
+          safeSetLocalStorage(CLEAR_4002_FLAG, '1');
+        }
+
+        setStyles(nextStyles);
+        await saveStylesToIdb(nextStyles);
+        safeSetLocalStorage(
+          LOCAL_STORAGE_KEY_PREFIX + 'styles',
+          JSON.stringify(stripStyleImagesForLocalStorage(nextStyles))
+        );
+        if (mounted) setStylesHydrated(true);
+      })
+      .catch(() => {
+        if (shouldClear4002) {
+          setStyles(prev => strip4002Image(prev));
+          safeSetLocalStorage(CLEAR_4002_FLAG, '1');
+        }
+        if (mounted) setStylesHydrated(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
   const [categories] = useState<Category[]>(INITIAL_CATEGORIES);
   const [machines, setMachines] = useState<Machine[]>(() => getInitialState('machines', INITIAL_MACHINES));
   const [calendarData, setCalendarData] = useState<Record<string, CalendarDay>>(() =>
@@ -483,7 +575,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(
+    safeSetLocalStorage(
       LOCAL_STORAGE_KEY_PREFIX + 'prod_completion_criteria',
       JSON.stringify(productionCompletionCriteria)
     );
@@ -568,7 +660,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Persistence effects
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'theme', JSON.stringify(theme));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'theme', JSON.stringify(theme));
   }, [theme]);
 
   useEffect(() => {
@@ -604,71 +696,94 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [theme, previewTheme]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'role', JSON.stringify(userRole));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'role', JSON.stringify(userRole));
   }, [userRole]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'access_role', JSON.stringify(accessRole));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'access_role', JSON.stringify(accessRole));
   }, [accessRole]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'factories', JSON.stringify(factories));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'factories', JSON.stringify(factories));
   }, [factories]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'units', JSON.stringify(units));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'units', JSON.stringify(units));
   }, [units]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'plans', JSON.stringify(plans));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'plans', JSON.stringify(plans));
   }, [plans]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'lines', JSON.stringify(lines));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'lines', JSON.stringify(lines));
   }, [lines]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'buyers', JSON.stringify(buyers));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'buyers', JSON.stringify(buyers));
   }, [buyers]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'styles', JSON.stringify(styles));
-  }, [styles]);
+    if (!stylesHydrated) return;
+    let cancelled = false;
+    void saveStylesToIdb(styles)
+      .then(() => {
+        if (cancelled) return;
+        // IndexedDB holds the full styles + images; keep localStorage lightweight (metadata only)
+        safeSetLocalStorage(
+          LOCAL_STORAGE_KEY_PREFIX + 'styles',
+          JSON.stringify(stripStyleImagesForLocalStorage(styles))
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // Fallback if IndexedDB is unavailable in the browser context
+        if (!safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'styles', JSON.stringify(styles))) {
+          safeSetLocalStorage(
+            LOCAL_STORAGE_KEY_PREFIX + 'styles',
+            JSON.stringify(stripStyleImagesForLocalStorage(styles))
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [styles, stylesHydrated]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'machines', JSON.stringify(machines));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'machines', JSON.stringify(machines));
   }, [machines]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'calendar', JSON.stringify(calendarData));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'calendar', JSON.stringify(calendarData));
   }, [calendarData]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'holidays', JSON.stringify(holidays));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'holidays', JSON.stringify(holidays));
   }, [holidays]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'ramp_profiles', JSON.stringify(rampProfiles));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'ramp_profiles', JSON.stringify(rampProfiles));
   }, [rampProfiles]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'process_offsets', JSON.stringify(processOffsets));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'process_offsets', JSON.stringify(processOffsets));
   }, [processOffsets]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'prt_emb_mode', JSON.stringify(prtEmbMode));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'prt_emb_mode', JSON.stringify(prtEmbMode));
   }, [prtEmbMode]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'import_logs', JSON.stringify(importLogs));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'import_logs', JSON.stringify(importLogs));
   }, [importLogs]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'audit_logs', JSON.stringify(auditLogs));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'audit_logs', JSON.stringify(auditLogs));
   }, [auditLogs]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_PREFIX + 'tna_lead_times', JSON.stringify(tnaLeadTimes));
+    safeSetLocalStorage(LOCAL_STORAGE_KEY_PREFIX + 'tna_lead_times', JSON.stringify(tnaLeadTimes));
   }, [tnaLeadTimes]);
 
   const calendarContext: CalendarContext = useMemo(
@@ -2034,8 +2149,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateStyle = (id: string, updates: Partial<Style>) => {
-    setStyles(prev => prev.map(s => (s.id === id ? { ...s, ...updates } : s)));
-    logAction('Update', 'Master Data', `Updated style master ${updates.code || id}`);
+    const targetStyle = stylesRef.current.find(s => s.id === id);
+    const removingImage = 'imageDataUrl' in updates && !updates.imageDataUrl;
+    setStyles(prev =>
+      prev.map(s => {
+        if (s.id !== id) return s;
+        const merged: Style = { ...s, ...updates };
+        if (removingImage) {
+          delete merged.imageDataUrl;
+        }
+        return merged;
+      })
+    );
+    if (removingImage && targetStyle?.code) {
+      const normCode = targetStyle.code.trim().toUpperCase();
+      void ieCadRepository.loadState().then(ieState => {
+        const hasImg =
+          ieState.styles.some(st => st.styleNo.trim().toUpperCase() === normCode && st.imageDataUrl) ||
+          ieState.bulletins.some(b => b.styleNo.trim().toUpperCase() === normCode && b.imageDataUrl);
+        if (!hasImg) return;
+        void ieCadRepository.saveState({
+          ...ieState,
+          styles: ieState.styles.map(st => {
+            if (st.styleNo.trim().toUpperCase() !== normCode) return st;
+            const { imageDataUrl: _omit, ...rest } = st;
+            return rest;
+          }),
+          bulletins: ieState.bulletins.map(b => {
+            if (b.styleNo.trim().toUpperCase() !== normCode) return b;
+            const { imageDataUrl: _omit, ...rest } = b;
+            return rest;
+          })
+        });
+      });
+    }
+    logAction(
+      'Update',
+      'Master Data',
+      removingImage && targetStyle
+        ? `Removed style picture for ${targetStyle.code}`
+        : `Updated style master ${updates.code || id}`
+    );
   };
 
   const upsertStyleByCode = useCallback(
@@ -2051,6 +2205,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const idx = prev.findIndex(s => s.code.trim().toUpperCase() === norm);
         if (idx >= 0) {
           const existing = prev[idx];
+          const hasImagePatch = 'imageDataUrl' in updates;
           const merged: Style = {
             ...existing,
             ...updates,
@@ -2070,10 +2225,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ? Math.round(updates.targetEfficiency)
                 : existing.targetEfficiency,
             color: updates.color !== undefined ? updates.color : existing.color,
-            imageDataUrl:
-              updates.imageDataUrl !== undefined ? updates.imageDataUrl : existing.imageDataUrl,
+            imageDataUrl: hasImagePatch ? updates.imageDataUrl || undefined : existing.imageDataUrl,
             syncedFromIE: updates.syncedFromIE ?? existing.syncedFromIE
           };
+          if (hasImagePatch && !merged.imageDataUrl) {
+            delete merged.imageDataUrl;
+          }
           const next = [...prev];
           next[idx] = merged;
           return next;

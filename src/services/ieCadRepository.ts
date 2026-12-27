@@ -129,14 +129,18 @@ class LocalIECadRepository implements IECadRepository {
 
   async saveState(state: IECadStoreState): Promise<void> {
     try {
-      localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore quota errors if large images exist in IDB
-    }
-    try {
       await idbSet(STATE_KEY, state);
+      try {
+        localStorage.removeItem(LS_FALLBACK_KEY);
+      } catch {
+        // Ignore storage removal errors
+      }
     } catch {
-      // Fallback already written to localStorage
+      try {
+        localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(state));
+      } catch {
+        // Ignore quota errors if large images exist
+      }
     }
     notifyIECadListeners(state);
   }

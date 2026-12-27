@@ -214,7 +214,7 @@ export const MasterDataWorkspace: React.FC<MasterDataWorkspaceProps> = ({ initia
       if (!rawUrl) return;
       const img = new window.Image();
       img.onload = () => {
-        const maxDim = 640;
+        const maxDim = 480;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
           const ratio = Math.min(maxDim / width, maxDim / height);
@@ -229,9 +229,10 @@ export const MasterDataWorkspace: React.FC<MasterDataWorkspaceProps> = ({ initia
           onDone(rawUrl);
           return;
         }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        onDone(canvas.toDataURL(outputType, 0.82));
+        onDone(canvas.toDataURL('image/jpeg', 0.72));
       };
       img.onerror = () => onDone(rawUrl);
       img.src = rawUrl;

@@ -160,14 +160,18 @@ export async function saveSkillAssessmentData(
   data: SkillAssessmentPersistedData
 ): Promise<void> {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify(data));
-  } catch {
-    // Ignore quota errors if large imports exist
-  }
-  try {
     await idbSet(STATE_KEY, data);
+    try {
+      localStorage.removeItem(LS_KEY);
+    } catch {
+      // Ignore storage removal errors
+    }
   } catch {
-    // LocalStorage fallback already written
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore quota errors if large imports exist
+    }
   }
 }
 
